@@ -23,6 +23,8 @@ final class LockScreenCoordinator {
     @ObservationIgnored private var lastArmedAt: ContinuousClock.Instant?
     /// True while the window is enrolling or testing a finger, which needs the reader for itself.
     private(set) var isPaused = false
+    /// Called each time the session has just been unlocked.
+    @ObservationIgnored var onUnlock: (() -> Void)?
 
     /// On battery only, after a lock or a wake.
     private static let batteryLimit: Duration = .seconds(10 * 60)
@@ -66,6 +68,7 @@ final class LockScreenCoordinator {
                 }
                 self.recordPasswordIfNeeded()
                 self.evaluate()
+                if self.lockMonitor.lastEvent == .screenUnlocked, !LockMonitor.isScreenActuallyLocked() { self.onUnlock?() }
             }
         }
     }
@@ -88,7 +91,7 @@ final class LockScreenCoordinator {
 
     private func evaluate() {
         if isUnlocking { return }
-        guard canListen, !OtherApps.isGlanceRunning, PasswordVault.hasPassword(),
+        guard canListen, !OtherApps.isGlanceRunning, PasswordVault.isReady,
               !FingerReader.shared.fingers().isEmpty else {
             stop()
             return

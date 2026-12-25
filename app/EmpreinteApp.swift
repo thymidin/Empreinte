@@ -10,10 +10,17 @@ import SwiftUI
 
 @main
 enum EmpreinteApp {
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+
     // NSApplication only keeps a weak reference to its delegate.
     private static let delegate = AppDelegate()
 
     static func main() {
+        // build.sh runs this to make sure that the signed app starts.
+        if CommandLine.arguments.contains("--version") {
+            print(version)
+            return
+        }
         let app = NSApplication.shared
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
@@ -31,8 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.model = model
         NSApp.mainMenu = makeMainMenu()
         makeStatusItem()
-        EventLog.write("started \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
-        if !model.isSetUp || OtherApps.isGlanceRunning { showWindow() }
+        EventLog.write("started \(EmpreinteApp.version)")
+        model.onAttention = { [weak self] in self?.showWindow() }
+        model.openVault()
+        let isComplete = model.hasAccessibility && model.hasPassword && !model.fingers.isEmpty
+        if !isComplete || OtherApps.isGlanceRunning { showWindow() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

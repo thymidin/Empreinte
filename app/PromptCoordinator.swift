@@ -62,7 +62,7 @@ final class PromptCoordinator {
     }
 
     private var isReady: Bool {
-        !OtherApps.isGlanceRunning && PasswordVault.hasPassword() && !FingerReader.shared.fingers().isEmpty
+        !OtherApps.isGlanceRunning && PasswordVault.isReady && !FingerReader.shared.fingers().isEmpty
     }
 
     /// Handles one password window until it closes, is answered, or refuses too many fingers.

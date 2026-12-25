@@ -89,12 +89,18 @@ struct MainView: View {
             if model.hasPassword && !model.isChangingPassword {
                 LabeledContent {
                     HStack(spacing: 10) {
-                        done
+                        if model.isVaultReady {
+                            done
+                        } else if model.isOpeningVault {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Button(L("Autoriser…", "Allow…")) { model.openVault() }
+                        }
                         Button(L("Changer…", "Change…")) { model.isChangingPassword = true }
                     }
                 } label: {
                     Text(L("Mot de passe du Mac", "Mac password"))
-                    Text(L("Gardé dans ton trousseau.", "Kept in your keychain."))
+                    Text(passwordStatus)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
@@ -123,6 +129,15 @@ struct MainView: View {
                 }
             }
         }
+    }
+
+    private var passwordStatus: String {
+        if model.isVaultReady { return L("Gardé dans ton trousseau.", "Kept in your keychain.") }
+        return model.isOpeningVault
+            ? L("macOS te demande l'accès au trousseau : choisis « Toujours autoriser ».",
+                "macOS asks for access to the keychain: choose “Always Allow”.")
+            : L("Empreinte n'a pas accès au trousseau et ne peut rien déverrouiller.",
+                "Empreinte has no access to the keychain and can't unlock anything.")
     }
 
     private var done: some View {

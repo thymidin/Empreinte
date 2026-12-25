@@ -16,6 +16,12 @@ final class AppModel {
 
     private(set) var hasAccessibility = KeystrokeInjector.isAccessibilityTrusted()
     private(set) var hasPassword = PasswordVault.hasPassword()
+    private(set) var isVaultReady = PasswordVault.isReady
+    /// macOS is asking for access to the keychain, or is about to.
+    private(set) var isOpeningVault = false
+    @ObservationIgnored private var isVaultPostponed = false
+    /// Shows the window when the owner has something to answer.
+    @ObservationIgnored var onAttention: (() -> Void)?
     private(set) var fingers = FingerReader.shared.fingers()
     private(set) var readerName: String?
     private(set) var hasLookedForReader = false
@@ -65,9 +71,13 @@ final class AppModel {
         let lockScreen = LockScreenCoordinator()
         self.lockScreen = lockScreen
         prompts = PromptCoordinator(lockScreen: lockScreen)
+        lockScreen.onUnlock = { [weak self] in
+            guard let self, self.isVaultPostponed else { return }
+            self.openVault()
+        }
     }
 
-    var isSetUp: Bool { hasAccessibility && hasPassword && !fingers.isEmpty }
+    var isSetUp: Bool { hasAccessibility && hasPassword && isVaultReady && !fingers.isEmpty }
 
     // MARK: - Refresh while the window is open
 
@@ -92,6 +102,7 @@ final class AppModel {
     private func refresh() {
         hasAccessibility = KeystrokeInjector.isAccessibilityTrusted()
         hasPassword = PasswordVault.hasPassword()
+        isVaultReady = PasswordVault.isReady
         fingers = FingerReader.shared.fingers()
         sudo = SudoSupport.state()
         opensAtLogin = LaunchAtLogin.isEnabled
@@ -110,6 +121,30 @@ final class AppModel {
 
     func requestAccessibility() {
         KeystrokeInjector.promptForAccessibility()
+    }
+
+    /// Settles access to the keychain now, so that its window can't come up later on the lock screen.
+    func openVault() {
+        guard PasswordVault.hasPassword(), !PasswordVault.isReady, !isOpeningVault else { return }
+        isVaultPostponed = LockMonitor.isScreenActuallyLocked()
+        if isVaultPostponed { return }
+        isOpeningVault = true
+        Task {
+            var isOpen = await Task.detached { PasswordVault.openSilently() }.value
+            if !isOpen {
+                // Our window explains what macOS is about to ask.
+                onAttention?()
+                try? await Task.sleep(for: .milliseconds(1200))
+                if LockMonitor.isScreenActuallyLocked() {
+                    isVaultPostponed = true
+                } else {
+                    isOpen = await Task.detached { PasswordVault.openAsking() }.value
+                }
+            }
+            isOpeningVault = false
+            refresh()
+            if isOpen { lockScreen.preferencesChanged() }
+        }
     }
 
     func savePassword() {

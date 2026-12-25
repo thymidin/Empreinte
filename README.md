@@ -18,7 +18,7 @@ bash installer.sh
 
 ## Sécurité
 
-- Le mot de passe du Mac est gardé dans le trousseau. Il est tapé seulement dans l'écran verrouillé, ou dans une fenêtre qui appartient à macOS lui-même.
+- Le mot de passe du Mac est gardé dans le trousseau. L'app le lit une fois à son ouverture et le garde en mémoire tant qu'elle est ouverte. Il est tapé seulement dans l'écran verrouillé, ou dans une fenêtre qui appartient à macOS lui-même.
 - Les empreintes restent sur le Mac, sous forme de points caractéristiques et non d'images.
 - Le mot de passe est redemandé après un redémarrage, après 5 doigts refusés, et s'il n'a pas été tapé depuis 48 heures.
 - `sudo` n'utilise que des copies appartenant à root.

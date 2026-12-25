@@ -23,7 +23,7 @@ final class PasswordTyper {
 
     func typeIntoLockScreen() async -> Bool {
         guard LockMonitor.isScreenActuallyLocked() else { return false }
-        // Taken before the keychain read, so that an unlock during that read also counts.
+        // Taken before anything else, so that an unlock in the meantime also counts.
         let lockGuard = LockScreenGuard.begin()
         return await typePassword(into: nil) { lockGuard.isStillLocked() }
     }
@@ -51,7 +51,7 @@ final class PasswordTyper {
                         throw KeystrokeError.lockScreenDismissed
                     }
                 }
-                var bytes = try PasswordVault.read()
+                var bytes = try PasswordVault.password()
                 defer { bytes.resetBytes(in: 0..<bytes.count) }
                 try KeystrokeInjector.typeAndReturn(bytes, promptPID: prompt, canContinue: canContinue)
             }.value

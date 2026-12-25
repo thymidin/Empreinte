@@ -39,8 +39,13 @@ sign_with() {
     codesign --force -s "$1" "$APP/Contents/Resources/reader/libfprint-2.2.dylib" &&
     codesign --force -s "$1" "$APP/Contents/Resources/reader/fp_tool" &&
     codesign --force -s "$1" "$APP/Contents/Resources/sudo/pam_empreinte.so" &&
-    codesign --force -s "$1" -i "$ID" -r="designated => identifier \"$ID\"" "$APP" &&
-    codesign --verify --strict "$APP"
+    # Hardened: no other program can load code into the app, which holds the password in memory.
+    { sign_app "$1" --options runtime || sign_app "$1"; }
+}
+sign_app() {
+    codesign --force -s "$1" "${@:2}" -i "$ID" -r="designated => identifier \"$ID\"" "$APP" &&
+    codesign --verify --strict "$APP" &&
+    "$APP/Contents/MacOS/Empreinte" --version
 }
 # With a free "Apple Development" certificate, the keychain also recognises the app after an update.
 IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/^.*) \([0-9A-F]\{40\}\) "Apple Development.*$/\1/p' | head -n 1)"
