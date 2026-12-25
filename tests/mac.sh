@@ -81,6 +81,7 @@ echo "auth sufficient $TOOLS/pam_empreinte.so 10" | sudo tee /etc/pam.d/empreint
 echo "account required pam_permit.so" | sudo tee -a /etc/pam.d/empreinte-test >/dev/null
 xcrun clang tests/pam_driver.c -lpam -o "$WORK/pam_driver"
 
+xcrun swiftc tests/window_id.swift -o "$WORK/window_id"
 for LANGUAGE in en fr; do
     defaults write "$ID" AppleLanguages "($LANGUAGE)"
     open "$APP"; shot "window-$LANGUAGE" 6
@@ -89,17 +90,15 @@ for LANGUAGE in en fr; do
     sudo "$WORK/pam_driver" empreinte-test "$USER" > "$WORK/pam.txt" 2>&1 &
     PAM=$!
     shot "sudo-waiting-$LANGUAGE" 2.5
+    screencapture -x -l"$("$WORK/window_id")" "$SHOTS/only-sudo-$LANGUAGE.png"
     shot "sudo-refused-$LANGUAGE" 2
     wait $PAM; check $? "the module accepts the finger ($LANGUAGE)"; cat "$WORK/pam.txt"
     pkill -f "$APP/$PROGRAM"; sleep 1
 done
 cat ~/Library/Logs/Empreinte/events.log
 (cd "$APP/Contents/Resources" && shasum -a 256 reader/fp_tool sudo/pam_empreinte.so)
-if [ -n "${PRINT_SCREENSHOTS:-}" ]; then
-    for image in "$SHOTS"/*.png; do
-        sips -Z 1100 -s format jpeg -s formatOptions 45 "$image" --out "$WORK/small.jpg" >/dev/null
-        echo "IMAGE $(basename "$image" .png) $(base64 -i "$WORK/small.jpg" | tr -d '\n')"
-    done
+if [ "${PRINT_SCREENSHOTS:-}" = true ]; then
+    for image in "$SHOTS"/only-*.png; do echo "IMAGE $(basename "$image" .png) $(base64 -i "$image" | tr -d '\n')"; done
 fi
 [ "$(grep -c 'sudo: waiting' ~/Library/Logs/Empreinte/events.log)" -eq 2 ]; check $? "the app was told that sudo waits"
 [ "$(grep -c 'sudo: accepted' ~/Library/Logs/Empreinte/events.log)" -eq 2 ]; check $? "and that the finger was accepted"

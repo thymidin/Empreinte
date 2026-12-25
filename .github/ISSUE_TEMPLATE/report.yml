@@ -1,0 +1,16 @@
+name: Reader or bug report
+description: A reader that works or does not, or anything else that goes wrong
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: For a reader, tell which one it is and whether enrolling, the lock screen and sudo work.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: Diagnostic
+      description: In Empreinte, click Copy at the bottom of the window, then paste here. Read it before sending, it lists your USB devices.
+      render: text

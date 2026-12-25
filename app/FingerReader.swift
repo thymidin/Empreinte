@@ -130,6 +130,11 @@ nonisolated final class FingerReader: @unchecked Sendable {
         return scan.recommended?.product
     }
 
+    /// What the reader tool finds, for a bug report.
+    func scanReport() -> String {
+        runToEnd(["scan"]).map { String(decoding: $0, as: UTF8.self) } ?? "The reader tool did not run."
+    }
+
     private func runToEnd(_ arguments: [String]) -> Data? {
         let process = Process()
         process.executableURL = Self.tool

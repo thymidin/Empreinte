@@ -32,6 +32,11 @@ final class Preferences {
         unlocksScreen = value("unlocksScreen")
         answersPrompts = value("answersPrompts")
         showsIndicator = value("showsIndicator")
-        updateMode = UserDefaults.standard.string(forKey: "updateMode").flatMap(UpdateMode.init) ?? .automatic
+        // Up to 0.4.0 updates were automatic unless changed: that stays so where the app was already used. Written down at
+        // once, because a new installation looks like an old one from the second launch on.
+        let wasUsedBefore = UserDefaults.standard.string(forKey: Updater.lastVersionKey) != nil
+        let mode = UserDefaults.standard.string(forKey: "updateMode").flatMap(UpdateMode.init) ?? (wasUsedBefore ? .automatic : .notify)
+        updateMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "updateMode")
     }
 }

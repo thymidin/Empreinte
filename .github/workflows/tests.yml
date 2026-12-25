@@ -7,6 +7,11 @@ on:
     paths: ["app/**", "reader/**", "sudo/**", "resources/**", "tests/**", "build.sh", "scripts/package.sh"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      print_screenshots:
+        description: Write the pictures of the windows in the log
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,6 +27,8 @@ jobs:
         run: bash build.sh build
 
       - name: Try the update and the windows
+        env:
+          PRINT_SCREENSHOTS: ${{ inputs.print_screenshots }}
         run: bash tests/mac.sh build/screenshots
 
       - uses: actions/upload-artifact@v6

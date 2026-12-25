@@ -9,6 +9,7 @@ struct MainView: View {
     @Bindable var model: AppModel
     @Bindable var preferences = Preferences.shared
     private let updater = Updater.shared
+    @State private var hasCopiedDiagnostic = false
 
     var body: some View {
         Form {
@@ -19,6 +20,7 @@ struct MainView: View {
             fingers
             options
             updates
+            help
         }
         .formStyle(.grouped)
         .frame(width: 500)
@@ -249,6 +251,38 @@ struct MainView: View {
     }
 }
 
+// MARK: - Help
+
+private extension MainView {
+    var help: some View {
+        Section(L("Un problème ?", "Something wrong?")) {
+            LabeledContent {
+                Button(hasCopiedDiagnostic ? L("Copié", "Copied") : L("Copier", "Copy")) { copyDiagnostic() }
+                Button(L("Signaler…", "Report…")) {
+                    if let page = URL(string: "https://github.com/thymidin/Empreinte/issues/new/choose") { NSWorkspace.shared.open(page) }
+                }
+            } label: {
+                Text(L("Diagnostic", "Diagnostic"))
+                Text(L("Lecteur, appareils USB et journal. Ni mot de passe ni empreinte.",
+                       "Reader, USB devices and log. No password, no fingerprint."))
+            }
+        }
+    }
+
+    func copyDiagnostic() {
+        let settings = "Accessibility \(model.hasAccessibility), password \(model.hasPassword), keychain \(model.isVaultReady), "
+            + "fingers \(model.fingers.count), sudo \(model.sudo), reader stuck \(model.isReaderStuck)"
+        Task {
+            let text = await Task.detached { Diagnostic.text(settings: settings) }.value
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            hasCopiedDiagnostic = true
+            try? await Task.sleep(for: .seconds(3))
+            hasCopiedDiagnostic = false
+        }
+    }
+}
+
 // MARK: - Updates
 
 private extension MainView {
@@ -267,7 +301,7 @@ private extension MainView {
                     Button(L("Rechercher", "Check Now")) { Task { await updater.check() } }
                 }
             } label: {
-                Text("Empreinte \(EmpreinteApp.version)")
+                Text(L("Empreinte \(EmpreinteApp.version) bêta", "Empreinte \(EmpreinteApp.version) beta"))
                 if let updateStatus { Text(updateStatus) }
             }
         }

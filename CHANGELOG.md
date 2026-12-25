@@ -2,6 +2,16 @@
 
 All notable changes to Empreinte. Each release's notes on GitHub are taken from this file.
 
+## [0.5.0] - 2026-12-25
+
+First version announced as a beta.
+
+### Added
+- "Diagnostic" at the bottom of the window copies what a bug report needs: the reader, the USB devices and the log. No password, no fingerprint, no account name.
+
+### Changed
+- New installations are only notified of updates. Nothing changes where Empreinte was already used.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

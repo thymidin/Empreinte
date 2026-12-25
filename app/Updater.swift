@@ -83,7 +83,7 @@ final class Updater {
 
     private nonisolated static let latestRelease = "https://api.github.com/repos/thymidin/Empreinte/releases/latest"
     private nonisolated static let identifier = "io.github.thymidin.empreinte"
-    private static let lastVersionKey = "Updater.lastVersion"
+    static let lastVersionKey = "Updater.lastVersion"
     private static let announcedVersionKey = "Updater.announcedVersion"
 
     private(set) var state: State = .idle
