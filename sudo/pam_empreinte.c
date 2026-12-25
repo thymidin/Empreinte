@@ -164,6 +164,10 @@ run_tool (const char *user, const char *store, int seconds)
           dup2 (null, 1);
           dup2 (null, 2);
         }
+      /* sudo authenticates with the caller as real user and root as effective user only.
+       * A program started that way is treated as set-user-ID: be root for good. */
+      if (geteuid () == 0 && (setgid (0) != 0 || setuid (0) != 0))
+        _exit (127);
       execle (TOOL, "fp_tool", "verify", "--user", user, "--store", store, "--root-only",
               "--max-attempts", "3", "--timeout", timeout, (char *) NULL, env);
       _exit (127);
