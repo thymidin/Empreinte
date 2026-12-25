@@ -65,7 +65,7 @@ jobs:
 
       - name: Publish release
         run: |
-          TITLE="Empreinte v$VERSION"
+          TITLE="Empreinte v$VERSION beta"
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             # Created by hand on the releases page.
             gh release upload "v$VERSION" dist/* --clobber

@@ -4,6 +4,15 @@
 
 Unlock a Hackintosh with a USB fingerprint reader, Touch ID style. *Empreinte* is French for *print*.
 
+> [!WARNING]
+> **Beta.** So far it has been used on one computer, with one reader (`347d:0304`). It types your Mac password for you: read [Security](#security) first, and keep your password at hand.
+
+<p align="center">
+  <img src="docs/sudo.png" width="260" alt="Window asking for a finger to allow a sudo command">
+  &nbsp;&nbsp;
+  <img src="docs/window.png" width="380" alt="Empreinte's settings">
+</p>
+
 - **Lock screen**: touch the reader instead of typing your password
 - **macOS password windows**: system settings, installers, passwords saved in browsers
 - **`sudo` in Terminal**, with its own window while it waits for your finger
@@ -22,7 +31,7 @@ Needs macOS 15 or later on an Intel or AMD PC.
 | Blestech / Betterlife `347d:0302` | Driver included, not tested |
 | USB readers supported by [libfprint](https://fprint.freedesktop.org/supported-devices.html) (Goodix, Synaptics, Elan, Egis, FocalTech, FPC, Realtek, Validity, AuthenTec, DigitalPersona…) | Drivers for about thirty families included, not tested |
 
-If yours works, or does not, please open an issue with its USB identifier.
+If yours works, or does not, please [open an issue](../../issues/new/choose) with the text that **Copy** gives you at the bottom of the window.
 
 ## Install
 
@@ -39,7 +48,7 @@ Empreinte and Glance cannot share the reader: keep only one of them open.
 
 ### Updates
 
-Empreinte looks for a new release once a day. At the bottom of its window, choose whether to **install it automatically** (default), only **notify you**, or do nothing. An automatic update waits until the screen is unlocked and Empreinte is not in use, then restarts the app. Your password, fingers and permissions are kept.
+Empreinte looks for a new release once a day. At the bottom of its window, choose whether to only **notify you** (default), **install it automatically**, or do nothing. An automatic update waits until the screen is unlocked and Empreinte is not in use, then restarts the app. Your password, fingers and permissions are kept.
 
 If `sudo` is turned on, its module is updated too, with your saved password. Adding or deleting a finger never changes what `sudo` accepts until you click **Update…** and agree as an administrator.
 
@@ -59,7 +68,7 @@ A USB reader does not have the hardware protection of Touch ID. Empreinte is a c
 
 - Your Mac password is stored in the keychain. The app reads it once when it opens and keeps it in memory while it runs. It types it only on the lock screen, or in a window that belongs to macOS itself.
 - Your fingers stay on the Mac, as feature points rather than pictures. The app connects to the Internet only to look for updates on GitHub.
-- Updates are downloaded over HTTPS and compared with the SHA-256 checksum published next to them. They are not signed by Apple. Whoever controls this repository controls what is installed, so turn automatic updates off if you prefer to review each version.
+- Updates are downloaded over HTTPS and compared with the SHA-256 checksum published next to them. They are not signed by Apple. Whoever controls this repository controls what is installed, which is why automatic updates are off by default.
 - The password is required after a restart, after 5 refused fingers, and when it has not been typed for 48 hours.
 - `sudo` only uses its own copies of the reader tool and of your fingers, which belong to root. The window it opens can show what happens, but cannot approve anything.
 - Without a paid Apple certificate, macOS recognizes the app by its identifier only. A malicious program already running on your Mac could use the same identifier to inherit its Accessibility permission.
