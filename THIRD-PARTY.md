@@ -7,7 +7,7 @@
 - SIGFM matcher by Matthieu Charette, Natasha England-Elbro and Timur Mangliev (LGPL-2.1-or-later)
 - SIFT, ported from OpenCV in `sift_lite.c` (Apache-2.0)
 
-`libfprint-2.2.dylib` is only loaded by `fp_tool`. Anyone may replace or relink it. The source of the drivers and `reader/build.sh` are in this repository.
+`libfprint-2.2.dylib` is the unmodified prebuilt copy from Hackintosh-Windows-Hello-Support. It is only loaded by `fp_tool`. Anyone may replace or relink it. The source of the drivers and `reader/build.sh` are in this repository.
 
 Embedded upstream components inside `libfprint-2.2.dylib`:
 - libfprint (https://gitlab.freedesktop.org/libfprint/libfprint) — GNU Lesser General Public License v2.1 or later (LGPL-2.1+)
@@ -19,3 +19,5 @@ Embedded upstream components inside `libfprint-2.2.dylib`:
 - OpenSSL 3 libcrypto (https://www.openssl.org) — Apache-2.0
 - PCRE2 (https://github.com/PCRE2Project/pcre2) — BSD-3-Clause
 - proxy-libintl (https://github.com/frida/proxy-libintl) — LGPL-2.0+ / BSD-style
+
+The full texts of these licenses are in [licenses](licenses).

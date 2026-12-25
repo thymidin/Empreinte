@@ -1,30 +1,78 @@
 # Empreinte
 
-Déverrouille un Hackintosh (Intel/AMD, macOS 15 ou plus récent) avec un lecteur d'empreintes USB.
+Unlock a Hackintosh with a USB fingerprint reader, Touch ID style. *Empreinte* is French for *print*.
 
-- Écran verrouillé
-- Fenêtres de mot de passe de macOS : réglages, installations, mots de passe des navigateurs
-- `sudo` dans le Terminal, avec une fenêtre qui attend le doigt
+- **Lock screen**: touch the reader instead of typing your password
+- **macOS password windows**: system settings, installers, passwords saved in browsers
+- **`sudo` in Terminal**, with its own window while it waits for your finger
+- An animated fingerprint shows when to touch, when a finger is refused and when it is recognized
+- Lives in the menu bar, in English and French
 
-Fait pour les lecteurs Blestech/Betterlife `347d:0304`. Les autres lecteurs reconnus par libfprint devraient fonctionner, mais n'ont pas été testés.
+Needs macOS 15 or later on an Intel or AMD PC.
 
-## Installer
+## Readers
 
-Il faut les outils de développement d'Apple (`xcode-select --install`).
+| Reader | Status |
+|---|---|
+| Blestech (Beseltech) / Betterlife `347d:0304` | Tested |
+| Blestech / Betterlife `347d:0302` | Driver included, not tested |
+| USB readers supported by [libfprint](https://fprint.freedesktop.org/supported-devices.html) (Goodix, Synaptics, Elan, Egis, FocalTech, FPC, Realtek, Validity, AuthenTec, DigitalPersona…) | Drivers for about thirty families included, not tested |
+
+If yours works, or does not, please open an issue with its USB identifier.
+
+## Install
+
+1. Download `Empreinte.zip` from the [latest release](../../releases/latest), unzip it and move **Empreinte** to Applications.
+2. The app is not notarized by Apple, so macOS blocks it. Allow it in Terminal:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Empreinte.app
+   ```
+3. Open Empreinte and follow the steps in its window: Accessibility permission, Mac password, fingers. `sudo` is optional, on the last line.
+
+When macOS asks for access to the keychain, choose **Always Allow**.
+
+**To update**, quit Empreinte and do the same again. macOS asks for the keychain once more after each update. If the app offers to update `sudo`, click **Update…**.
+
+Empreinte and Glance cannot share the reader: keep only one of them open.
+
+### Build it yourself
+
+With Xcode 26 or its command line tools (`xcode-select --install`):
 
 ```bash
 bash installer.sh
 ```
 
-## Sécurité
+It builds the app on your Mac and puts it in Applications. If you have a free "Apple Development" certificate, it is used to sign the app, and macOS then stops asking for the keychain after each update.
 
-- Le mot de passe du Mac est gardé dans le trousseau. L'app le lit une fois à son ouverture et le garde en mémoire tant qu'elle est ouverte. Il est tapé seulement dans l'écran verrouillé, ou dans une fenêtre qui appartient à macOS lui-même.
-- Les empreintes restent sur le Mac, sous forme de points caractéristiques et non d'images.
-- Le mot de passe est redemandé après un redémarrage, après 5 doigts refusés, et s'il n'a pas été tapé depuis 48 heures.
-- `sudo` n'utilise que des copies appartenant à root.
+## Security
 
-Un lecteur USB de ce type n'a pas la protection matérielle de Touch ID : c'est un confort, pas une sécurité de plus.
+A USB reader does not have the hardware protection of Touch ID. Empreinte is a convenience, not an extra layer of security.
 
-## Origine
+- Your Mac password is stored in the keychain. The app reads it once when it opens and keeps it in memory while it runs. It types it only on the lock screen, or in a window that belongs to macOS itself.
+- Your fingers stay on the Mac, as feature points rather than pictures. The app never connects to the Internet.
+- The password is required after a restart, after 5 refused fingers, and when it has not been typed for 48 hours.
+- `sudo` only uses its own copies of the reader tool and of your fingers, which belong to root. The window it opens can show what happens, but cannot approve anything.
+- Without a paid Apple certificate, macOS recognizes the app by its identifier only. A malicious program already running on your Mac could use the same identifier to inherit its Accessibility permission.
 
-Empreinte reprend une partie de [Hackintosh-Windows-Hello-Support](https://github.com/SukrutMannari/Hackintosh-Windows-Hello-Support) et de [Glance](https://github.com/jonnyoo/glance). Voir [LICENSE](LICENSE) et [THIRD-PARTY.md](THIRD-PARTY.md). Développé avec l'aide de Claude.
+## Uninstall
+
+1. In Empreinte, click **Turn off…** on the `sudo` line if you had turned it on. Quit the app and move it to the Trash.
+2. Delete the saved password and fingers in Terminal:
+   ```bash
+   security delete-generic-password -s io.github.thymidin.empreinte
+   rm -r ~/Library/"Application Support"/Empreinte
+   ```
+
+If the app was deleted before turning `sudo` off:
+
+```bash
+sudo sed -i '' '/pam_empreinte/d' /etc/pam.d/sudo_local
+sudo rm -r /usr/local/libexec/empreinte "/Library/Application Support/Empreinte"
+```
+
+## Credits
+
+Empreinte reuses parts of [Hackintosh-Windows-Hello-Support](https://github.com/SukrutMannari/Hackintosh-Windows-Hello-Support) by Sukrut Mannari and [Glance](https://github.com/jonnyoo/glance) by Jonathan Zhou. See [LICENSE](LICENSE) and [THIRD-PARTY.md](THIRD-PARTY.md). Developed with the help of Claude.
+
+Touch ID is a trademark of Apple Inc. This project is not affiliated with Apple.

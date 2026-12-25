@@ -1,0 +1,75 @@
+name: Publish
+
+# Releases the app already built from this commit, without compiling again.
+# Either run it from the Actions tab ("Run workflow": creates the tag and the
+# release), or push/create a v* tag yourself.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version and notes
+        run: |
+          VERSION="$(bash scripts/release-notes.sh)"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME, but the latest version in CHANGELOG.md is $VERSION"
+              exit 1
+            fi
+          elif [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Run this workflow on main"
+            exit 1
+          elif gh api "repos/$GH_REPO/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "::error::v$VERSION is already published: add a new version to CHANGELOG.md first"
+            exit 1
+          fi
+          bash scripts/release-notes.sh "$VERSION" > notes.md
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Get the build of this commit
+        run: |
+          for _ in $(seq 80); do
+            RUNS="$(gh api "repos/$GH_REPO/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA")"
+            ID="$(jq -r '[.workflow_runs[] | select(.conclusion == "success")][0].id // empty' <<<"$RUNS")"
+            [ -n "$ID" ] && break
+            if [ "$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<<"$RUNS")" = 0 ]; then
+              echo "::error::No successful build for this commit: check the Build workflow"
+              exit 1
+            fi
+            echo "Build still running, waiting…"
+            sleep 15
+          done
+          [ -n "$ID" ] || { echo "::error::The build is still not finished"; exit 1; }
+          gh run download "$ID" --name Empreinte --dir dist
+          cd dist
+          sha256sum -c Empreinte.zip.sha256
+          BUILT="$(unzip -p Empreinte.zip Empreinte.app/Contents/Info.plist |
+            python3 -c 'import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read())["CFBundleShortVersionString"])')"
+          if [ "$BUILT" != "$VERSION" ]; then
+            echo "::error::The build has version $BUILT, expected $VERSION"
+            exit 1
+          fi
+
+      - name: Publish release
+        run: |
+          TITLE="Empreinte v$VERSION"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            # Created by hand on the releases page.
+            gh release upload "v$VERSION" dist/* --clobber
+            gh release edit "v$VERSION" --title "$TITLE" --notes-file notes.md
+          else
+            gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md --latest
+          fi

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds fp_tool (libfprint front-end + out-of-tree drivers in fp_betterlife/).
-# Usage: build_fp_tool.sh [output]   (default: MacFaceID/fp_tool)
+# Usage: build.sh [output]   (default: fp_tool, next to this script)
 # libfprint-2.2.dylib must sit next to the resulting binary at run time.
 set -euo pipefail
 

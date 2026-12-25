@@ -1,0 +1,31 @@
+name: Build
+
+# Builds the app, with the version at the top of CHANGELOG.md.
+# The Publish workflow releases this very build, without compiling again.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Intel runner: the app is Intel only, like the PCs it is made for.
+    # Keep macOS 26 or later: with an older SDK the app loses the Tahoe look.
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: bash scripts/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Empreinte
+          if-no-files-found: error
+          path: |
+            build/Empreinte.zip
+            build/Empreinte.zip.sha256

@@ -10,8 +10,9 @@ SDK="$(xcrun --show-sdk-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/reader" "$APP/Contents/Resources/sudo"
-cp "$HERE/resources/Info.plist" "$APP/Contents/"
-cp "$HERE/resources/AppIcon.icns" "$HERE/LICENSE" "$HERE/THIRD-PARTY.md" "$APP/Contents/Resources/"
+VERSION="$(bash "$HERE/scripts/release-notes.sh")"
+sed "s/__VERSION__/$VERSION/" "$HERE/resources/Info.plist" > "$APP/Contents/Info.plist"
+cp -R "$HERE/resources/AppIcon.icns" "$HERE/LICENSE" "$HERE/THIRD-PARTY.md" "$HERE/licenses" "$APP/Contents/Resources/"
 
 echo "[1/4] reader"
 cp "$HERE/reader/fp_vendor/lib/libfprint-2.2.dylib" "$APP/Contents/Resources/reader/"

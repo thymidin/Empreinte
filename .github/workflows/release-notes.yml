@@ -1,0 +1,27 @@
+name: Update release notes
+
+# Rewrites the description of every release from CHANGELOG.md.
+# Run it from the Actions tab ("Run workflow").
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update every release from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
+            if ! bash scripts/release-notes.sh "${tag#v}" > notes.md; then
+              echo "::warning::$tag left unchanged"
+              continue
+            fi
+            gh release edit "$tag" --notes-file notes.md
+            echo "Updated $tag"
+          done

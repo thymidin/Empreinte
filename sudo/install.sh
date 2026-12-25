@@ -29,14 +29,18 @@ install -o root -g wheel -m 0600 "$FINGERS" "$STORE/$WHO.json"
 sed -n 's/^.*"id": *"\([A-Za-z0-9-]*\)".*$/\1/p' "$FINGERS" > "$TOOLS/fingers.txt.new"
 chmod 0644 "$TOOLS/fingers.txt.new" && mv -f "$TOOLS/fingers.txt.new" "$TOOLS/fingers.txt"
 
+# Files taken from a downloaded app keep its quarantine, and macOS could then refuse to load them.
+xattr -c "$TOOLS"/* 2>/dev/null || true
+
 # The module goes in before the rule that names it.
 install -o root -g wheel -m 0755 "$HERE/pam_empreinte.so" "$TOOLS/"
+xattr -c "$TOOLS/pam_empreinte.so" 2>/dev/null || true
 NEW="$RULES.empreinte"
 {
     # First, so that the finger is asked for before anything else. Glance's own line would ask a second time.
     echo "auth       sufficient     /usr/local/libexec/empreinte/pam_empreinte.so 10"
     [ ! -f "$RULES" ] || grep -v -e pam_empreinte -e pam_cvfp "$RULES" || true
 } > "$NEW"
-[ ! -f "$RULES" ] || [ -f "$RULES.avant-empreinte" ] || cp -p "$RULES" "$RULES.avant-empreinte"
+[ ! -f "$RULES" ] || grep -q pam_empreinte "$RULES" || cp -p "$RULES" "$RULES.before-empreinte"
 chown root:wheel "$NEW" && chmod 0444 "$NEW" && mv -f "$NEW" "$RULES"
 echo "OK: $(wc -l < "$TOOLS/fingers.txt" | tr -d ' ') finger(s) for $WHO"
