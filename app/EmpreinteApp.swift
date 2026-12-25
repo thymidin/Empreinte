@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         EventLog.write("started \(EmpreinteApp.version)")
         model.onAttention = { [weak self] in self?.showWindow() }
         model.openVault()
+        SudoPrompt.shared.start()
         let isComplete = model.hasAccessibility && model.hasPassword && !model.fingers.isEmpty
         if !isComplete || OtherApps.isGlanceRunning { showWindow() }
     }

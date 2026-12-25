@@ -10,6 +10,7 @@ import CoreGraphics
 enum FingerprintIndicatorLayout {
     static let promptSize = CGSize(width: 290, height: 64)
     static let lockSize = CGSize(width: 360, height: 128)
+    static let sudoSize = CGSize(width: 260, height: 212)
     /// Transparent border of the window, so that the shake and the shadow are not cut off.
     static let margin: CGFloat = 24
     private static let gap: CGFloat = 12
@@ -48,6 +49,11 @@ enum FingerprintIndicatorLayout {
     /// Centered, clear of the clock at the top and of the password field at the bottom.
     static func lockOrigin(screen: CGRect) -> CGPoint {
         CGPoint(x: screen.midX - lockSize.width / 2, y: screen.minY + screen.height * 0.36)
+    }
+
+    /// Where macOS puts its own alerts: centered, a little above the middle.
+    static func sudoOrigin(visible: CGRect) -> CGPoint {
+        CGPoint(x: visible.midX - sudoSize.width / 2, y: visible.minY + (visible.height - sudoSize.height) * 0.62)
     }
 
     /// Window Server rectangles have their origin at the top left of the primary display.

@@ -4,7 +4,7 @@ Déverrouille un Hackintosh (Intel/AMD, macOS 15 ou plus récent) avec un lecteu
 
 - Écran verrouillé
 - Fenêtres de mot de passe de macOS : réglages, installations, mots de passe des navigateurs
-- `sudo` dans le Terminal
+- `sudo` dans le Terminal, avec une fenêtre qui attend le doigt
 
 Fait pour les lecteurs Blestech/Betterlife `347d:0304`. Les autres lecteurs reconnus par libfprint devraient fonctionner, mais n'ont pas été testés.
 

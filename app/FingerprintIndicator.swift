@@ -2,10 +2,10 @@
 //  FingerprintIndicator.swift
 //  Empreinte
 //
-//  The fingerprint shown on the lock screen and next to macOS password windows while the reader is waiting: it shakes on a
-//  wrong finger and turns into a check mark on a match.
+//  The fingerprint shown on the lock screen, next to macOS password windows and for sudo while the reader is waiting: it
+//  shakes on a wrong finger and turns into a check mark on a match.
 //
-//  Purely informative. The window never takes the keyboard or the mouse, so the password field underneath keeps working.
+//  Purely informative. The window never takes the keyboard, so the password field or the terminal underneath keeps working.
 //
 
 import AppKit
@@ -23,8 +23,12 @@ final class FingerprintIndicatorModel {
         case passwordRequired
     }
 
+    enum Style {
+        case lockScreen, prompt, sudo
+    }
+
     var phase: Phase = .waiting
-    var isLockScreen = false
+    var style = Style.prompt
     var shakeOffset: CGFloat = 0
 }
 
@@ -35,6 +39,7 @@ final class FingerprintIndicator {
     enum Place: Equatable {
         case lockScreen
         case prompt(pid_t)
+        case sudo
     }
 
     private let model = FingerprintIndicatorModel()
@@ -65,6 +70,7 @@ final class FingerprintIndicator {
     }
 
     var isEnabled: Bool { Preferences.shared.showsIndicator }
+    var phase: FingerprintIndicatorModel.Phase { model.phase }
 
     // MARK: - Driving it
 
@@ -79,11 +85,18 @@ final class FingerprintIndicator {
             cancelTransientEffects()
             place = newPlace
             model.phase = .waiting
-            model.isLockScreen = newPlace == .lockScreen
+            switch newPlace {
+            case .lockScreen: model.style = .lockScreen
+            case .prompt: model.style = .prompt
+            case .sudo: model.style = .sudo
+            }
         }
         showCount += 1
 
         let window = windowIfNeeded()
+        // Only the window for sudo has a button.
+        window.ignoresMouseEvents = newPlace != .sudo
+        window.level = newPlace == .sudo ? .modalPanel : Self.shieldingLevel
         reposition()
         if !window.isVisible { window.alphaValue = 0 }
         window.orderFrontRegardless()
@@ -186,6 +199,8 @@ final class FingerprintIndicator {
 
     // MARK: - Window
 
+    private static var shieldingLevel: NSWindow.Level { NSWindow.Level(rawValue: Int(CGShieldingWindowLevel())) }
+
     private func windowIfNeeded() -> NSPanel {
         if let window { return window }
         let panel = FingerprintIndicatorPanel(
@@ -200,11 +215,9 @@ final class FingerprintIndicator {
         panel.isMovable = false
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        panel.ignoresMouseEvents = true
         panel.animationBehavior = .none
-        panel.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        let hostingView = NSHostingView(rootView: FingerprintIndicatorView(model: model))
+        let hostingView = FingerprintIndicatorHostingView(rootView: FingerprintIndicatorView(model: model))
         // The window's size is set by `reposition`, never by its content.
         hostingView.sizingOptions = []
         panel.contentView = hostingView
@@ -244,6 +257,10 @@ final class FingerprintIndicator {
                 guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
                 origin = FingerprintIndicatorLayout.fallbackOrigin(visible: screen.visibleFrame)
             }
+        case .sudo:
+            guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+            size = FingerprintIndicatorLayout.sudoSize
+            origin = FingerprintIndicatorLayout.sudoOrigin(visible: screen.visibleFrame)
         }
         let margin = FingerprintIndicatorLayout.margin
         let frame = CGRect(origin: origin, size: size).insetBy(dx: -margin, dy: -margin)
@@ -296,6 +313,11 @@ private final class FingerprintIndicatorPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// The panel never becomes the key window, and a click in such a window is ignored by default.
+private final class FingerprintIndicatorHostingView: NSHostingView<FingerprintIndicatorView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 // MARK: - Views
 
 private struct FingerprintIndicatorView: View {
@@ -303,10 +325,10 @@ private struct FingerprintIndicatorView: View {
 
     var body: some View {
         Group {
-            if model.isLockScreen {
-                lockScreenContent
-            } else {
-                promptContent
+            switch model.style {
+            case .lockScreen: lockScreenContent
+            case .prompt: promptContent
+            case .sudo: sudoContent
             }
         }
         .offset(x: model.shakeOffset)
@@ -349,6 +371,49 @@ private struct FingerprintIndicatorView: View {
         )
     }
 
+    private var sudoContent: some View {
+        VStack(spacing: 0) {
+            glyph(size: 58, color: FingerprintGlyphView.ridgeColor, trackColor: Color.gray.opacity(0.35))
+                .padding(.bottom, 14)
+            Text(L("Autoriser la commande sudo", "Allow the sudo command"))
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color(nsColor: .labelColor))
+                .padding(.bottom, 6)
+            Text(FingerprintIndicatorText.sudoMessage(for: model.phase, french: Language.isFrench))
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color(nsColor: .labelColor))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .frame(height: 32, alignment: .top)
+            Spacer(minLength: 0)
+            Button {
+                SudoPrompt.shared.usePassword()
+            } label: {
+                Text(L("Utiliser le mot de passe…", "Use Password…"))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color(nsColor: .labelColor))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.phase == .matched)
+        }
+        .padding(.top, 20)
+        .padding([.horizontal, .bottom], 16)
+        .frame(width: FingerprintIndicatorLayout.sudoSize.width, height: FingerprintIndicatorLayout.sudoSize.height)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+                .shadow(color: .black.opacity(0.32), radius: 11, y: 4)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        )
+    }
+
     private func glyph(size: CGFloat, color: Color, trackColor: Color) -> some View {
         FingerprintGlyphView(
             size: size,
@@ -365,6 +430,13 @@ private struct FingerprintIndicatorView: View {
 }
 
 enum FingerprintIndicatorText {
+    static func sudoMessage(for phase: FingerprintIndicatorModel.Phase, french: Bool) -> String {
+        guard phase == .waiting else { return message(for: phase, french: french) }
+        return french
+            ? "Posez le doigt sur le lecteur pour l'exécuter en tant qu'administrateur."
+            : "Touch the fingerprint reader to run it as administrator."
+    }
+
     static func message(for phase: FingerprintIndicatorModel.Phase, french: Bool) -> String {
         switch phase {
         case .waiting:
