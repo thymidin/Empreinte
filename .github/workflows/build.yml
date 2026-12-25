@@ -17,12 +17,12 @@ jobs:
     # Keep macOS 26 or later: with an older SDK the app loses the Tahoe look.
     runs-on: macos-26-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Build
         run: bash scripts/package.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Empreinte
           if-no-files-found: error
@@ -33,7 +33,7 @@ jobs:
       - name: Try the update and the windows
         run: bash tests/mac.sh build/screenshots
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: Screenshots
