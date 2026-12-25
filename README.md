@@ -1,4 +1,6 @@
-# Empreinte
+<p align="center"><img src="resources/icon.png" width="128" alt="Empreinte icon"></p>
+
+<h1 align="center">Empreinte</h1>
 
 Unlock a Hackintosh with a USB fingerprint reader, Touch ID style. *Empreinte* is French for *print*.
 
@@ -7,6 +9,7 @@ Unlock a Hackintosh with a USB fingerprint reader, Touch ID style. *Empreinte* i
 - **`sudo` in Terminal**, with its own window while it waits for your finger
 - An animated fingerprint shows when to touch, when a finger is refused and when it is recognized
 - Lives in the menu bar, in English and French
+- Updates itself from GitHub releases
 
 Needs macOS 15 or later on an Intel or AMD PC.
 
@@ -31,9 +34,13 @@ If yours works, or does not, please open an issue with its USB identifier.
 
 When macOS asks for access to the keychain, choose **Always Allow**.
 
-**To update**, quit Empreinte and do the same again. macOS asks for the keychain once more after each update. If the app offers to update `sudo`, click **Update…**.
-
 Empreinte and Glance cannot share the reader: keep only one of them open.
+
+### Updates
+
+Empreinte looks for a new release once a day. At the bottom of its window, choose whether to **install it automatically** (default), only **notify you**, or do nothing. An automatic update waits until the screen is unlocked and Empreinte is not in use, then restarts the app. Your password, fingers and permissions are kept.
+
+If `sudo` is turned on, its module is updated too, with your saved password. Adding or deleting a finger never changes what `sudo` accepts until you click **Update…** and agree as an administrator.
 
 ### Build it yourself
 
@@ -43,14 +50,15 @@ With Xcode 26 or its command line tools (`xcode-select --install`):
 bash installer.sh
 ```
 
-It builds the app on your Mac and puts it in Applications. If you have a free "Apple Development" certificate, it is used to sign the app, and macOS then stops asking for the keychain after each update.
+It builds the app on your Mac and puts it in Applications. If you have a free "Apple Development" certificate, it is used to sign the app.
 
 ## Security
 
 A USB reader does not have the hardware protection of Touch ID. Empreinte is a convenience, not an extra layer of security.
 
 - Your Mac password is stored in the keychain. The app reads it once when it opens and keeps it in memory while it runs. It types it only on the lock screen, or in a window that belongs to macOS itself.
-- Your fingers stay on the Mac, as feature points rather than pictures. The app never connects to the Internet.
+- Your fingers stay on the Mac, as feature points rather than pictures. The app connects to the Internet only to look for updates on GitHub.
+- Updates are downloaded over HTTPS and compared with the SHA-256 checksum published next to them. They are not signed by Apple. Whoever controls this repository controls what is installed, so turn automatic updates off if you prefer to review each version.
 - The password is required after a restart, after 5 refused fingers, and when it has not been typed for 48 hours.
 - `sudo` only uses its own copies of the reader tool and of your fingers, which belong to root. The window it opens can show what happens, but cannot approve anything.
 - Without a paid Apple certificate, macOS recognizes the app by its identifier only. A malicious program already running on your Mac could use the same identifier to inherit its Accessibility permission.

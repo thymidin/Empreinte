@@ -8,6 +8,7 @@ import SwiftUI
 struct MainView: View {
     @Bindable var model: AppModel
     @Bindable var preferences = Preferences.shared
+    private let updater = Updater.shared
 
     var body: some View {
         Form {
@@ -16,6 +17,7 @@ struct MainView: View {
             setup
             fingers
             options
+            updates
         }
         .formStyle(.grouped)
         .frame(width: 500)
@@ -192,12 +194,14 @@ struct MainView: View {
                     if model.isChangingSudo { ProgressView().controlSize(.small) }
                     switch model.sudo {
                     case .off:
-                        Button(L("Activer…", "Turn on…")) { model.changeSudo(install: true) }
+                        Button(L("Activer…", "Turn on…")) { model.changeSudo(.install) }
                     case .on:
-                        Button(L("Désactiver…", "Turn off…")) { model.changeSudo(install: false) }
-                    case .outdated:
-                        Button(L("Mettre à jour…", "Update…")) { model.changeSudo(install: true) }
-                        Button(L("Désactiver…", "Turn off…")) { model.changeSudo(install: false) }
+                        Button(L("Désactiver…", "Turn off…")) { model.changeSudo(.uninstall) }
+                    case .otherFingers, .oldProgram:
+                        Button(L("Mettre à jour…", "Update…")) {
+                            model.changeSudo(model.sudo == .oldProgram ? .updateProgram : .install)
+                        }
+                        Button(L("Désactiver…", "Turn off…")) { model.changeSudo(.uninstall) }
                     }
                 }
                 .disabled(model.isChangingSudo || model.fingers.isEmpty && model.sudo == .off)
@@ -220,8 +224,46 @@ struct MainView: View {
         switch model.sudo {
         case .off: return L("Désactivé.", "Off.")
         case .on: return L("Activé.", "On.")
-        case .outdated: return L("Tes doigts ou l'app ont changé : clique sur Mettre à jour pour que le Terminal suive.",
-                                  "Your fingers or the app changed: click Update so Terminal follows.")
+        case .otherFingers: return L("Tes doigts ont changé : clique sur Mettre à jour pour que le Terminal suive.",
+                                      "Your fingers changed: click Update so Terminal follows.")
+        case .oldProgram: return L("L'app a changé : clique sur Mettre à jour pour que le Terminal suive.",
+                                    "The app changed: click Update so Terminal follows.")
+        }
+    }
+}
+
+// MARK: - Updates
+
+private extension MainView {
+    var updates: some View {
+        Section(L("Mises à jour", "Updates")) {
+            Picker(L("Quand une nouvelle version sort", "When a new version is out"), selection: $preferences.updateMode) {
+                ForEach(UpdateMode.allCases) { Text($0.label).tag($0) }
+            }
+            LabeledContent {
+                switch updater.state {
+                case .checking, .installing:
+                    ProgressView().controlSize(.small)
+                case .available:
+                    Button(L("Installer", "Install")) { Task { await updater.install() } }
+                case .idle, .upToDate, .failed:
+                    Button(L("Rechercher", "Check Now")) { Task { await updater.check() } }
+                }
+            } label: {
+                Text("Empreinte \(EmpreinteApp.version)")
+                if let updateStatus { Text(updateStatus) }
+            }
+        }
+    }
+
+    var updateStatus: String? {
+        switch updater.state {
+        case .idle: return nil
+        case .checking: return L("Recherche…", "Checking…")
+        case .upToDate: return L("C'est la dernière version.", "This is the latest version.")
+        case .available(let version): return L("La version \(version) est disponible.", "Version \(version) is available.")
+        case .installing(let version): return L("Installation de la version \(version)…", "Installing version \(version)…")
+        case .failed(let reason): return reason
         }
     }
 }

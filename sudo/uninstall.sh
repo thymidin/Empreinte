@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 022
 RULES="${ROOT:-}/etc/pam.d/sudo_local"
-[ "$(id -u)" -eq 0 ] || { echo "Run with: sudo bash \"$0\"" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || { echo "Run it with sudo." >&2; exit 1; }
 
 # The rule goes first: it must never name a missing module.
 if [ -f "$RULES" ]; then

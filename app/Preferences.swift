@@ -25,11 +25,13 @@ final class Preferences {
     var unlocksScreen: Bool { didSet { defaults.set(unlocksScreen, forKey: "unlocksScreen") } }
     var answersPrompts: Bool { didSet { defaults.set(answersPrompts, forKey: "answersPrompts") } }
     var showsIndicator: Bool { didSet { defaults.set(showsIndicator, forKey: "showsIndicator") } }
+    var updateMode: UpdateMode { didSet { defaults.set(updateMode.rawValue, forKey: "updateMode") } }
 
     private init() {
         func value(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
         unlocksScreen = value("unlocksScreen")
         answersPrompts = value("answersPrompts")
         showsIndicator = value("showsIndicator")
+        updateMode = UserDefaults.standard.string(forKey: "updateMode").flatMap(UpdateMode.init) ?? .automatic
     }
 }

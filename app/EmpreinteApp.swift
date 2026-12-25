@@ -21,6 +21,11 @@ enum EmpreinteApp {
             print(version)
             return
         }
+        // Run by update.sh.
+        if CommandLine.arguments.contains("--forget-password") { exit(PasswordVault.forget() ? 0 : 1) }
+        if CommandLine.arguments.contains("--adopt-password") { exit(PasswordVault.adopt() ? 0 : 1) }
+        // Run by scripts/test-update.sh.
+        if CommandLine.arguments.contains("--has-password-access") { exit(PasswordVault.openSilently() ? 0 : 1) }
         let app = NSApplication.shared
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
@@ -42,8 +47,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onAttention = { [weak self] in self?.showWindow() }
         model.openVault()
         SudoPrompt.shared.start()
+        Updater.shared.canRestart = { [weak self] in
+            self?.window?.isVisible != true && !model.isOpeningVault
+                && FingerprintIndicator.shared.place == nil && !LockMonitor.isScreenActuallyLocked()
+        }
+        Updater.shared.start()
         let isComplete = model.hasAccessibility && model.hasPassword && !model.fingers.isEmpty
-        if !isComplete || OtherApps.isGlanceRunning { showWindow() }
+        // Changed fingers only reach sudo with an administrator's agreement: easy to miss in the menu bar.
+        if !isComplete || OtherApps.isGlanceRunning || model.sudo == .otherFingers { showWindow() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -74,6 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    @objc private func checkForUpdates() {
+        showWindow()
+        Task { await Updater.shared.check() }
+    }
+
     func windowWillClose(_ notification: Notification) {
         model?.windowDidClose()
     }
@@ -88,6 +104,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let open = NSMenuItem(title: L("Réglages…", "Settings…"), action: #selector(showWindow), keyEquivalent: ",")
         open.target = self
         menu.addItem(open)
+        let update = NSMenuItem(
+            title: L("Rechercher les mises à jour…", "Check for Updates…"), action: #selector(checkForUpdates), keyEquivalent: "")
+        update.target = self
+        menu.addItem(update)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(
             title: L("Quitter Empreinte", "Quit Empreinte"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))

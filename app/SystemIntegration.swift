@@ -43,9 +43,21 @@ nonisolated enum SudoSupport {
     nonisolated enum State: Equatable, Sendable {
         case off
         case on
-        /// The fingers or the app changed since they were copied.
-        case outdated
+        /// The fingers changed since they were copied.
+        case otherFingers
+        /// The app was updated, not the programs that sudo uses.
+        case oldProgram
     }
+
+    nonisolated enum Change: Equatable, Sendable {
+        case install
+        case uninstall
+        /// Keeps the fingers that sudo accepts: changing those always takes an administrator's agreement.
+        case updateProgram
+    }
+
+    private static let programs = ["sudo/pam_empreinte.so", "reader/fp_tool", "reader/libfprint-2.2.dylib"]
+    private static var resources: URL { Bundle.main.resourceURL ?? Bundle.main.bundleURL }
 
     static func state() -> State {
         guard let rules = try? String(contentsOfFile: "/etc/pam.d/sudo_local", encoding: .utf8),
@@ -55,48 +67,57 @@ nonisolated enum SudoSupport {
         // Only the identifiers of the copied fingers, readable by everyone; the copies themselves are not.
         let copied = (try? String(contentsOfFile: "/usr/local/libexec/empreinte/fingers.txt", encoding: .utf8)) ?? ""
         let current = FingerReader.shared.fingers().map(\.id).sorted()
-        guard copied.split(separator: "\n").map(String.init).sorted() == current else { return .outdated }
-        let bundled = Bundle.main.resourceURL ?? Bundle.main.bundleURL
-        let isCurrent = ["sudo/pam_empreinte.so", "reader/fp_tool"].allSatisfy { path in
-            let file = bundled.appendingPathComponent(path)
+        guard copied.split(separator: "\n").map(String.init).sorted() == current else { return .otherFingers }
+        let isCurrent = programs.allSatisfy { path in
+            let file = resources.appendingPathComponent(path)
             return FileManager.default.contentsEqual(
                 atPath: file.path, andPath: "/usr/local/libexec/empreinte/\(file.lastPathComponent)")
         }
-        return isCurrent ? .on : .outdated
+        return isCurrent ? .on : .oldProgram
     }
 
-    /// Asks for an administrator through macOS's own window. Returns nil on success, else the reason.
-    static func run(install: Bool) async -> String? {
-        let folder = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("sudo")
-        let script = folder.appendingPathComponent(install ? "install.sh" : "uninstall.sh").path
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let command = "do shell script \"/bin/bash \" & quoted form of \"\(script)\" with administrator privileges"
+    /// Without a password, macOS shows its own window to ask for an administrator. Returns nil on success, else the reason.
+    static func run(_ change: Change, password: Data? = nil, account: String = NSUserName()) async -> String? {
+        let script = change == .uninstall ? Embedded.uninstallSudo : Embedded.installSudo
+        var arguments = ["/bin/bash", "-c", script, "empreinte"]
+        if change != .uninstall {
+            arguments += [resources.path, Embedded.checksums, change == .updateProgram ? "program" : "all"]
+        }
+        var command = "do shell script " + arguments.map { "quoted form of \(literal($0))" }.joined(separator: " & \" \" & ")
+        if let password {
+            command += " user name \(literal(account)) password \(literal(String(decoding: password, as: UTF8.self)))"
+        }
+        command += " with administrator privileges"
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                process.arguments = ["-e", command]
-                let errors = Pipe()
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = errors
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(returning: error.localizedDescription)
-                    return
-                }
-                let data = errors.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                let text = String(decoding: data, as: UTF8.self)
-                if process.terminationStatus == 0 {
-                    continuation.resume(returning: nil)
-                } else if text.contains("-128") {
-                    continuation.resume(returning: L("Annulé.", "Cancelled."))
-                } else {
-                    continuation.resume(returning: text)
-                }
+                continuation.resume(returning: runAppleScript(command))
             }
         }
+    }
+
+    private static func literal(_ text: String) -> String {
+        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
+    /// On the standard input: arguments can be seen by every program.
+    private static func runAppleScript(_ source: String) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        let input = Pipe(), errors = Pipe()
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = errors
+        do {
+            try process.run()
+            try input.fileHandleForWriting.write(contentsOf: Data(source.utf8))
+            try input.fileHandleForWriting.close()
+        } catch {
+            return error.localizedDescription
+        }
+        let data = errors.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        if process.terminationStatus == 0 { return nil }
+        let text = String(decoding: data, as: UTF8.self)
+        return text.contains("-128") ? L("Annulé.", "Cancelled.") : text
     }
 }

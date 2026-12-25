@@ -89,6 +89,21 @@ nonisolated enum PasswordVault {
         memory.withLock { $0 = bytes }
     }
 
+    /// After an update: keeps the password that the previous version sends on the standard input. False if macOS refused.
+    static func adopt() -> Bool {
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        guard !data.isEmpty, let password = String(data: data, encoding: .utf8) else { return true }
+        _ = SecKeychainSetUserInteractionAllowed(false)
+        return (try? save(password)) != nil
+    }
+
+    /// Before an update: the next version could not delete it. The password stays in the memory of the running app only.
+    static func forget() -> Bool {
+        _ = SecKeychainSetUserInteractionAllowed(false)
+        let status = SecItemDelete(item as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
     static func delete() {
         memory.withLock { $0 = nil }
         SecItemDelete(item as CFDictionary)

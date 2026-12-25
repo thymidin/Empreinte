@@ -101,7 +101,8 @@ final class AppModel {
 
     private func refresh() {
         hasAccessibility = KeystrokeInjector.isAccessibilityTrusted()
-        hasPassword = PasswordVault.hasPassword()
+        // The keychain answers nothing else while macOS asks for access to it: the window would freeze.
+        if !isOpeningVault { hasPassword = PasswordVault.hasPassword() }
         isVaultReady = PasswordVault.isReady
         fingers = FingerReader.shared.fingers()
         sudo = SudoSupport.state()
@@ -144,6 +145,7 @@ final class AppModel {
             isOpeningVault = false
             refresh()
             if isOpen { lockScreen.preferencesChanged() }
+            updateSudoProgram()
         }
     }
 
@@ -268,14 +270,32 @@ final class AppModel {
 
     // MARK: - sudo
 
-    func changeSudo(install: Bool) {
+    func changeSudo(_ change: SudoSupport.Change) {
         guard !isChangingSudo else { return }
         isChangingSudo = true
         sudoError = nil
         Task {
-            sudoError = await SudoSupport.run(install: install)
+            sudoError = await SudoSupport.run(change)
             isChangingSudo = false
             refresh()
+        }
+    }
+
+    /// After an update of the app: sudo keeps its own copy of the module, which only root can replace.
+    private func updateSudoProgram() {
+        guard SudoSupport.state() == .oldProgram, !isChangingSudo else { return }
+        guard let password = try? PasswordVault.password() else {
+            onAttention?()
+            return
+        }
+        isChangingSudo = true
+        Task {
+            let problem = await SudoSupport.run(.updateProgram, password: password)
+            EventLog.write("sudo module: \(problem ?? "updated")")
+            isChangingSudo = false
+            refresh()
+            // Not possible without asking, for example because this account is not an administrator: the button is still there.
+            if sudo == .oldProgram { onAttention?() }
         }
     }
 }
