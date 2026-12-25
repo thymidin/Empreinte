@@ -1,0 +1,127 @@
+//
+//  EmpreinteApp.swift
+//  Empreinte
+//
+//  A menu bar item and one window.
+//
+
+import AppKit
+import SwiftUI
+
+@main
+enum EmpreinteApp {
+    // NSApplication only keeps a weak reference to its delegate.
+    private static let delegate = AppDelegate()
+
+    static func main() {
+        let app = NSApplication.shared
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var model: AppModel?
+    private var statusItem: NSStatusItem?
+    private var window: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let model = AppModel()
+        self.model = model
+        NSApp.mainMenu = makeMainMenu()
+        makeStatusItem()
+        EventLog.write("started \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
+        if !model.isSetUp || OtherApps.isGlanceRunning { showWindow() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        FingerReader.shared.cancel()
+    }
+
+    // MARK: - Window
+
+    @objc private func showWindow() {
+        guard let model else { return }
+        if window == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: MainView(model: model)))
+            window.title = "Empreinte"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            window.setContentSize(NSSize(width: 500, height: 680))
+            window.center()
+            self.window = window
+        }
+        model.windowDidOpen()
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        model?.windowDidClose()
+    }
+
+    // MARK: - Menus
+
+    private func makeStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = Self.menuBarImage()
+        item.button?.setAccessibilityLabel("Empreinte")
+        let menu = NSMenu()
+        let open = NSMenuItem(title: L("Réglages…", "Settings…"), action: #selector(showWindow), keyEquivalent: ",")
+        open.target = self
+        menu.addItem(open)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(
+            title: L("Quitter Empreinte", "Quit Empreinte"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        item.menu = menu
+        statusItem = item
+    }
+
+    /// Never drawn for a menu bar app, but its shortcuts work: without it, ⌘V and ⌘W do nothing in the window.
+    private func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+        let app = NSMenu()
+        app.addItem(NSMenuItem(title: L("Fermer", "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        app.addItem(NSMenuItem(title: L("Quitter", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let edit = NSMenu(title: L("Édition", "Edit"))
+        edit.addItem(NSMenuItem(title: L("Couper", "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        edit.addItem(NSMenuItem(title: L("Copier", "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        edit.addItem(NSMenuItem(title: L("Coller", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        edit.addItem(NSMenuItem(title: L("Tout sélectionner", "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        for menu in [app, edit] {
+            let item = NSMenuItem()
+            item.submenu = menu
+            main.addItem(item)
+        }
+        return main
+    }
+
+    private static func menuBarImage() -> NSImage {
+        let side: CGFloat = 18
+        let strokes = FingerprintGlyph.strokes
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { rect in
+            NSColor.black.setStroke()
+            for stroke in strokes {
+                let path = NSBezierPath()
+                for (index, point) in stroke.enumerated() {
+                    let place = NSPoint(x: rect.minX + point.x * rect.width, y: rect.minY + point.y * rect.height)
+                    if index == 0 { path.move(to: place) } else { path.line(to: place) }
+                }
+                path.lineWidth = 1.05
+                path.lineCapStyle = .round
+                path.lineJoinStyle = .round
+                path.stroke()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}

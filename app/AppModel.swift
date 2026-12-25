@@ -1,0 +1,246 @@
+//
+//  AppModel.swift
+//  Empreinte
+//
+//  What the window shows and does.
+//
+
+import AppKit
+import Foundation
+import Observation
+
+@Observable
+final class AppModel {
+    let lockScreen: LockScreenCoordinator
+    let prompts: PromptCoordinator
+
+    private(set) var hasAccessibility = KeystrokeInjector.isAccessibilityTrusted()
+    private(set) var hasPassword = PasswordVault.hasPassword()
+    private(set) var fingers = FingerReader.shared.fingers()
+    private(set) var readerName: String?
+    private(set) var hasLookedForReader = false
+    private(set) var sudo = SudoSupport.state()
+    private(set) var opensAtLogin = LaunchAtLogin.isEnabled
+    private(set) var isGlanceRunning = OtherApps.isGlanceRunning
+    private(set) var blockMessage = FingerprintPolicy.shared.blockMessage
+
+    // Password
+    var passwordInput = ""
+    var isChangingPassword = false
+    private(set) var isCheckingPassword = false
+    private(set) var passwordError: String?
+
+    // Enrollment
+    enum Enrollment: Equatable {
+        case choosing
+        case reading
+        case done
+        case failed(String)
+    }
+    var isEnrolling = false
+    var fingerName = AppModel.fingerNames[0]
+    private(set) var enrollment: Enrollment = .choosing
+    private(set) var enrollStep = 0
+    private(set) var enrollTotal = 20
+    private(set) var enrollWasUnclear = false
+
+    // Test
+    private(set) var isTesting = false
+    private(set) var testMessage: String?
+
+    // sudo
+    private(set) var isChangingSudo = false
+    private(set) var sudoError: String?
+
+    private var refreshTask: Task<Void, Never>?
+
+    static let fingerNames = [
+        L("Index droit", "Right index"), L("Pouce droit", "Right thumb"), L("Majeur droit", "Right middle"),
+        L("Annulaire droit", "Right ring"), L("Auriculaire droit", "Right little"),
+        L("Index gauche", "Left index"), L("Pouce gauche", "Left thumb"), L("Majeur gauche", "Left middle"),
+        L("Annulaire gauche", "Left ring"), L("Auriculaire gauche", "Left little"),
+    ]
+
+    init() {
+        let lockScreen = LockScreenCoordinator()
+        self.lockScreen = lockScreen
+        prompts = PromptCoordinator(lockScreen: lockScreen)
+    }
+
+    var isSetUp: Bool { hasAccessibility && hasPassword && !fingers.isEmpty }
+
+    // MARK: - Refresh while the window is open
+
+    func windowDidOpen() {
+        guard refreshTask == nil else { return }
+        lookForReader()
+        refreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.refresh()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    func windowDidClose() {
+        refreshTask?.cancel()
+        refreshTask = nil
+        passwordInput = ""
+        if isEnrolling { endEnrollment() }
+    }
+
+    private func refresh() {
+        hasAccessibility = KeystrokeInjector.isAccessibilityTrusted()
+        hasPassword = PasswordVault.hasPassword()
+        fingers = FingerReader.shared.fingers()
+        sudo = SudoSupport.state()
+        opensAtLogin = LaunchAtLogin.isEnabled
+        isGlanceRunning = OtherApps.isGlanceRunning
+        blockMessage = FingerprintPolicy.shared.blockMessage
+    }
+
+    func lookForReader() {
+        Task {
+            readerName = await Task.detached { FingerReader.shared.connectedReader() }.value
+            hasLookedForReader = true
+        }
+    }
+
+    // MARK: - Setup
+
+    func requestAccessibility() {
+        KeystrokeInjector.promptForAccessibility()
+    }
+
+    func savePassword() {
+        let password = passwordInput
+        guard !password.isEmpty, !isCheckingPassword else { return }
+        passwordInput = ""
+        passwordError = nil
+        isCheckingPassword = true
+        Task {
+            let problem = await Task.detached { () -> String? in
+                if PasswordVault.isCorrect(password) == false {
+                    return L("Ce n'est pas le mot de passe de ton Mac.", "This is not your Mac password.")
+                }
+                do {
+                    try PasswordVault.save(password)
+                    return nil
+                } catch {
+                    return error.localizedDescription
+                }
+            }.value
+            isCheckingPassword = false
+            passwordError = problem
+            if problem == nil { isChangingPassword = false }
+            refresh()
+        }
+    }
+
+    func setOpensAtLogin(_ enabled: Bool) {
+        LaunchAtLogin.set(enabled)
+        opensAtLogin = LaunchAtLogin.isEnabled
+    }
+
+    func quitGlance() {
+        OtherApps.quitGlance()
+    }
+
+    // MARK: - Fingers
+
+    func beginEnrollment() {
+        let used = Set(fingers.map(\.name))
+        fingerName = Self.fingerNames.first { !used.contains($0) } ?? Self.fingerNames[0]
+        enrollment = .choosing
+        isEnrolling = true
+    }
+
+    func startReading() {
+        enrollment = .reading
+        enrollStep = 0
+        enrollWasUnclear = false
+        testMessage = nil
+        lockScreen.setPaused(true)
+        let name = fingerName
+        Task {
+            let problem = await FingerReader.shared.enroll(name: name) { [weak self] event in
+                Task { @MainActor [weak self] in self?.enrolled(event) }
+            }
+            lockScreen.setPaused(false)
+            // Closed in the meantime.
+            guard isEnrolling, enrollment == .reading else { return }
+            enrollment = problem.map { .failed($0) } ?? .done
+            if problem == nil { enrollStep = enrollTotal }
+            refresh()
+        }
+    }
+
+    private func enrolled(_ event: EnrollEvent) {
+        guard enrollment == .reading else { return }
+        switch event {
+        case .step(let step, let total):
+            enrollStep = step
+            if total > 0 { enrollTotal = total }
+            enrollWasUnclear = false
+        case .retry:
+            enrollWasUnclear = true
+        }
+    }
+
+    func endEnrollment() {
+        if enrollment == .reading { FingerReader.shared.cancel() }
+        enrollment = .choosing
+        isEnrolling = false
+        refresh()
+    }
+
+    func delete(_ finger: Finger) {
+        testMessage = nil
+        Task {
+            await Task.detached { FingerReader.shared.delete(finger) }.value
+            refresh()
+        }
+    }
+
+    func test() {
+        guard !isTesting else {
+            FingerReader.shared.cancel()
+            return
+        }
+        isTesting = true
+        testMessage = L("Pose un doigt sur le lecteur…", "Touch the reader…")
+        lockScreen.setPaused(true)
+        Task {
+            let result = await FingerReader.shared.verify(timeoutSeconds: 20) { [weak self] attempt in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isTesting else { return }
+                    if case .noMatch = attempt {
+                        self.testMessage = L("Non reconnu. Réessaie.", "Not recognised. Try again.")
+                    } else {
+                        self.testMessage = L("Mal lu. Repose le doigt bien à plat.", "Not read clearly. Place your finger flat.")
+                    }
+                }
+            }
+            isTesting = false
+            lockScreen.setPaused(false)
+            switch result {
+            case .matched: testMessage = L("Doigt reconnu.", "Finger recognised.")
+            case .noMatch, .badRead, .timeout: testMessage = L("Test terminé.", "Test finished.")
+            case .unavailable(let message): testMessage = message
+            }
+        }
+    }
+
+    // MARK: - sudo
+
+    func changeSudo(install: Bool) {
+        guard !isChangingSudo else { return }
+        isChangingSudo = true
+        sudoError = nil
+        Task {
+            sudoError = await SudoSupport.run(install: install)
+            isChangingSudo = false
+            refresh()
+        }
+    }
+}

@@ -1,0 +1,244 @@
+//
+//  FingerReader.swift
+//  Empreinte
+//
+//  Runs the bundled `fp_tool`, which owns the USB reader and compares fingers. One process at a time.
+//
+
+import Foundation
+
+nonisolated enum FingerResult: Sendable {
+    case matched
+    case noMatch
+    /// Not read well enough to compare; not a wrong finger.
+    case badRead
+    case timeout
+    case unavailable(String)
+}
+
+nonisolated enum EnrollEvent: Sendable {
+    case step(Int, of: Int)
+    case retry
+}
+
+nonisolated struct Finger: Identifiable, Decodable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let driver: String
+}
+
+private nonisolated struct FingerStore: Decodable {
+    let profiles: [Finger]
+}
+
+private nonisolated struct ScannedReader: Decodable {
+    let product: String?
+}
+
+private nonisolated struct ReaderScan: Decodable {
+    let recommended: ScannedReader?
+}
+
+private nonisolated struct ToolResult: Sendable {
+    var status: Int32
+    var timedOut = false
+    var comparedFinger = false
+    var error: String?
+}
+
+nonisolated final class FingerReader: @unchecked Sendable {
+    static let shared = FingerReader()
+
+    /// Readers driven by this project signal each new touch by themselves and can listen for as long as needed. libfprint's
+    /// other readers get one short session per finger, because constant polling can make them hang.
+    private static let selfDetectingDriver = "betterlife347d"
+
+    private let lock = NSLock()
+    private var activeProcess: Process?
+    private var cachedFingers: (date: Date, fingers: [Finger])?
+
+    static var tool: URL {
+        (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("reader/fp_tool")
+    }
+
+    static var storeURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Empreinte/fingers", isDirectory: true)
+            .appendingPathComponent("\(NSUserName()).json")
+    }
+
+    // MARK: - Fingers
+
+    func fingers() -> [Finger] {
+        let url = Self.storeURL
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let date = attributes[.modificationDate] as? Date else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        if let cachedFingers, cachedFingers.date == date { return cachedFingers.fingers }
+        guard let data = try? Data(contentsOf: url),
+              let store = try? JSONDecoder().decode(FingerStore.self, from: data) else { return [] }
+        cachedFingers = (date, store.profiles)
+        return store.profiles
+    }
+
+    var listensContinuously: Bool {
+        let fingers = fingers()
+        return !fingers.isEmpty && fingers.allSatisfy { $0.driver == Self.selfDetectingDriver }
+    }
+
+    func delete(_ finger: Finger) {
+        _ = runToEnd(["delete", "--user", NSUserName(), "--store", Self.storeURL.path, "--id", finger.id, "--json"])
+    }
+
+    /// Name of the connected reader, nil if there is none.
+    func connectedReader() -> String? {
+        guard let output = runToEnd(["scan", "--json"]),
+              let scan = try? JSONDecoder().decode(ReaderScan.self, from: output) else { return nil }
+        return scan.recommended?.product
+    }
+
+    private func runToEnd(_ arguments: [String]) -> Data? {
+        let process = Process()
+        process.executableURL = Self.tool
+        process.arguments = arguments
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return data
+    }
+
+    // MARK: - Reading
+
+    /// With `onAttempt`, up to ten fingers are compared without restarting the reader. Each unsuccessful one is reported
+    /// there at once, as `.noMatch` or `.badRead`, and the result is `.timeout` if none matched.
+    func verify(
+        timeoutSeconds: Int,
+        onAttempt: (@Sendable (FingerResult) -> Void)? = nil
+    ) async -> FingerResult {
+        let arguments = [
+            "verify", "--user", NSUserName(), "--store", Self.storeURL.path,
+            "--max-attempts", onAttempt == nil ? "1" : "10",
+            "--timeout", "\(max(3, min(120, timeoutSeconds)))", "--json",
+        ]
+        let end = await stream(arguments) { event in
+            switch event["event"] as? String {
+            case "no_match_scan":
+                onAttempt?(.noMatch)
+            case "retry":
+                // "no_match" only repeats the scan reported above.
+                if event["code"] as? String != "no_match" { onAttempt?(.badRead) }
+            default:
+                break
+            }
+        }
+        switch end.status {
+        case 0:
+            return .matched
+        case 1:
+            if onAttempt != nil || end.timedOut { return .timeout }
+            return end.comparedFinger ? .noMatch : .badRead
+        default:
+            return .unavailable(end.error ?? L("Lecteur indisponible.", "Reader unavailable."))
+        }
+    }
+
+    /// Returns nil on success, else the reason.
+    func enroll(name: String, onEvent: @escaping @Sendable (EnrollEvent) -> Void) async -> String? {
+        cancel()
+        let folder = Self.storeURL.deletingLastPathComponent()
+        for directory in [folder.deletingLastPathComponent(), folder] {
+            try? FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        }
+        let arguments = [
+            "enroll", "--user", NSUserName(), "--store", Self.storeURL.path, "--name", name, "--timeout", "180", "--json",
+        ]
+        let end = await stream(arguments) { event in
+            switch event["event"] as? String {
+            case "enroll_start":
+                onEvent(.step(0, of: event["total"] as? Int ?? 0))
+            case "enroll_progress":
+                onEvent(.step(event["stage"] as? Int ?? 0, of: event["total"] as? Int ?? 0))
+            case "retry":
+                onEvent(.retry)
+            default:
+                break
+            }
+        }
+        if end.status == 0 { return nil }
+        return end.error ?? L("Enregistrement interrompu.", "Enrollment stopped.")
+    }
+
+    /// Frees the reader. The interrupted call returns within a moment.
+    func cancel() {
+        lock.lock()
+        let process = activeProcess
+        lock.unlock()
+        if let process, process.isRunning { process.terminate() }
+    }
+
+    /// Runs the tool and hands over its JSON lines as they come: a failed finger has to be shown while the reader is still
+    /// listening for the next one.
+    private func stream(_ arguments: [String], onEvent: @escaping @Sendable ([String: Any]) -> Void) async -> ToolResult {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                let process = Process()
+                process.executableURL = Self.tool
+                process.arguments = arguments
+                let output = Pipe()
+                process.standardOutput = output
+                process.standardError = output
+
+                lock.lock()
+                let previous = activeProcess
+                activeProcess = process
+                lock.unlock()
+                if let previous, previous.isRunning {
+                    previous.terminate()
+                    previous.waitUntilExit()
+                }
+
+                do {
+                    try process.run()
+                } catch {
+                    lock.lock()
+                    if activeProcess === process { activeProcess = nil }
+                    lock.unlock()
+                    continuation.resume(returning: ToolResult(status: 2, error: error.localizedDescription))
+                    return
+                }
+
+                var end = ToolResult(status: 2)
+                var pending = Data()
+                while true {
+                    let chunk = output.fileHandleForReading.availableData
+                    if chunk.isEmpty { break }
+                    pending.append(chunk)
+                    while let newline = pending.firstIndex(of: 0x0A) {
+                        let line = Data(pending[pending.startIndex..<newline])
+                        pending = Data(pending[pending.index(after: newline)...])
+                        guard let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+                        switch event["event"] as? String {
+                        case "no_match": end.timedOut = event["timedOut"] as? Bool ?? false
+                        case "no_match_scan": end.comparedFinger = true
+                        case "error": end.error = event["message"] as? String
+                        default: break
+                        }
+                        onEvent(event)
+                    }
+                }
+                process.waitUntilExit()
+                end.status = process.terminationStatus
+                lock.lock()
+                if activeProcess === process { activeProcess = nil }
+                lock.unlock()
+                continuation.resume(returning: end)
+            }
+        }
+    }
+}
