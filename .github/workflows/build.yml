@@ -16,6 +16,8 @@ jobs:
     # Intel runner: the app is Intel only, like the PCs it is made for.
     # Keep macOS 26 or later: with an older SDK the app loses the Tahoe look.
     runs-on: macos-26-intel
+    # Normally 4 minutes. A runner sometimes gets stuck, and GitHub would wait for 6 hours.
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
 
