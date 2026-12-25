@@ -220,7 +220,8 @@ struct MainView: View {
         switch model.sudo {
         case .off: return L("Désactivé.", "Off.")
         case .on: return L("Activé.", "On.")
-        case .outdated: return L("Tes doigts ont changé : mets la copie de sudo à jour.", "Your fingers changed: update sudo's copy.")
+        case .outdated: return L("Tes doigts ou l'app ont changé : mets la copie de sudo à jour.",
+                                  "Your fingers or the app changed: update sudo's copy.")
         }
     }
 }

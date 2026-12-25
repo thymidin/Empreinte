@@ -193,9 +193,11 @@ pam_sm_authenticate (pam_handle_t *pamh, int flags, int argc, const char **argv)
       !is_root_owned (store, S_IFREG, 0077))
     return PAM_AUTHINFO_UNAVAIL;
 
-  if (!(flags & PAM_SILENT))
-    say (pamh, fr ? "Posez le doigt sur le lecteur (ou Entrée pour taper le mot de passe)."
-                  : "Touch the fingerprint reader (or press Return to type your password).");
+  /* sudo always passes PAM_SILENT, but shows what a module says. Without this line
+   * it would look frozen, so say it anyway. */
+  (void) flags;
+  say (pamh, fr ? "Posez le doigt sur le lecteur (ou Entrée pour taper le mot de passe)."
+                : "Touch the fingerprint reader (or press Return to type your password).");
 
   code = run_tool (user, store, seconds);
   if (code == 0)

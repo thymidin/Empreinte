@@ -43,7 +43,7 @@ nonisolated enum SudoSupport {
     nonisolated enum State: Equatable, Sendable {
         case off
         case on
-        /// The fingers changed since they were copied.
+        /// The fingers or the app changed since they were copied.
         case outdated
     }
 
@@ -55,7 +55,14 @@ nonisolated enum SudoSupport {
         // Only the identifiers of the copied fingers, readable by everyone; the copies themselves are not.
         let copied = (try? String(contentsOfFile: "/usr/local/libexec/empreinte/fingers.txt", encoding: .utf8)) ?? ""
         let current = FingerReader.shared.fingers().map(\.id).sorted()
-        return copied.split(separator: "\n").map(String.init).sorted() == current ? .on : .outdated
+        guard copied.split(separator: "\n").map(String.init).sorted() == current else { return .outdated }
+        let bundled = Bundle.main.resourceURL ?? Bundle.main.bundleURL
+        let isCurrent = ["sudo/pam_empreinte.so", "reader/fp_tool"].allSatisfy { path in
+            let file = bundled.appendingPathComponent(path)
+            return FileManager.default.contentsEqual(
+                atPath: file.path, andPath: "/usr/local/libexec/empreinte/\(file.lastPathComponent)")
+        }
+        return isCurrent ? .on : .outdated
     }
 
     /// Asks for an administrator through macOS's own window. Returns nil on success, else the reason.
