@@ -21,6 +21,7 @@ final class FingerprintIndicatorModel {
         case wrongFinger
         case matched
         case passwordRequired
+        case readerStuck
     }
 
     enum Style {
@@ -120,7 +121,7 @@ final class FingerprintIndicator {
             returnToWaiting(after: .milliseconds(1600))
         case .unclear:
             returnToWaiting(after: .milliseconds(1600))
-        case .waiting, .matched, .passwordRequired:
+        case .waiting, .matched, .passwordRequired, .readerStuck:
             break
         }
     }
@@ -143,7 +144,8 @@ final class FingerprintIndicator {
 
     /// For the lock screen: the reader has stopped waiting. An explanation stays up, a print asking for a finger does not.
     func stopWaiting() {
-        guard place == .lockScreen, model.phase != .passwordRequired, model.phase != .matched else { return }
+        guard place == .lockScreen, model.phase != .passwordRequired, model.phase != .readerStuck,
+              model.phase != .matched else { return }
         hide(.lockScreen)
     }
 
@@ -417,7 +419,7 @@ private struct FingerprintIndicatorView: View {
     private func glyph(size: CGFloat, color: Color, trackColor: Color) -> some View {
         FingerprintGlyphView(
             size: size,
-            progress: model.phase == .passwordRequired ? 0 : 1,
+            progress: model.phase == .passwordRequired || model.phase == .readerStuck ? 0 : 1,
             showsCheckmark: model.phase == .matched,
             color: color,
             trackColor: trackColor
@@ -449,6 +451,8 @@ enum FingerprintIndicatorText {
             return french ? "Empreinte reconnue" : "Fingerprint recognized"
         case .passwordRequired:
             return french ? "Saisissez votre mot de passe" : "Enter your password"
+        case .readerStuck:
+            return french ? "Le lecteur ne répond plus. Saisissez votre mot de passe" : "The reader does not answer. Enter your password"
         }
     }
 }

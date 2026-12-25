@@ -206,10 +206,12 @@ final class LockScreenCoordinator {
             case .timeout:
                 if !continuous { return }
                 readerErrors = 0
+                if FingerprintIndicator.shared.phase == .readerStuck { FingerprintIndicator.shared.update(.waiting) }
 
             case .unavailable(let message):
                 EventLog.write("lock screen: reader: \(message)")
                 readerErrors += 1
+                if FingerReader.shared.isStuck { FingerprintIndicator.shared.update(.readerStuck) }
                 if !continuous || readerErrors >= 5 { return }
                 try? await Task.sleep(for: .seconds(readerErrors))
             }

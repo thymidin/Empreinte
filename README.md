@@ -7,6 +7,7 @@ Unlock a Hackintosh with a USB fingerprint reader, Touch ID style. *Empreinte* i
 - **Lock screen**: touch the reader instead of typing your password
 - **macOS password windows**: system settings, installers, passwords saved in browsers
 - **`sudo` in Terminal**, with its own window while it waits for your finger
+- Recognizes your finger at any angle, and learns it as you use it
 - An animated fingerprint shows when to touch, when a finger is refused and when it is recognized
 - Lives in the menu bar, in English and French
 - Updates itself from GitHub releases

@@ -25,6 +25,8 @@ final class AppModel {
     private(set) var fingers = FingerReader.shared.fingers()
     private(set) var readerName: String?
     private(set) var hasLookedForReader = false
+    private(set) var isReaderStuck = false
+    private(set) var isCheckingReader = false
     private(set) var sudo = SudoSupport.state()
     private(set) var opensAtLogin = LaunchAtLogin.isEnabled
     private(set) var isGlanceRunning = OtherApps.isGlanceRunning
@@ -72,8 +74,10 @@ final class AppModel {
         self.lockScreen = lockScreen
         prompts = PromptCoordinator(lockScreen: lockScreen)
         lockScreen.onUnlock = { [weak self] in
-            guard let self, self.isVaultPostponed else { return }
-            self.openVault()
+            guard let self else { return }
+            // The lock screen only had room for a few words about it.
+            if FingerReader.shared.isStuck { self.checkReader() }
+            if self.isVaultPostponed { self.openVault() }
         }
     }
 
@@ -108,6 +112,7 @@ final class AppModel {
         sudo = SudoSupport.state()
         opensAtLogin = LaunchAtLogin.isEnabled
         isGlanceRunning = OtherApps.isGlanceRunning
+        isReaderStuck = FingerReader.shared.isStuck
         blockMessage = FingerprintPolicy.shared.blockMessage
     }
 
@@ -115,6 +120,18 @@ final class AppModel {
         Task {
             readerName = await Task.detached { FingerReader.shared.connectedReader() }.value
             hasLookedForReader = true
+        }
+    }
+
+    /// Shows the window if the reader does not answer.
+    func checkReader() {
+        guard !isCheckingReader, !fingers.isEmpty, !isEnrolling, !isTesting, !LockMonitor.isScreenActuallyLocked() else { return }
+        isCheckingReader = true
+        Task {
+            await Task.detached { FingerReader.shared.check() }.value
+            isCheckingReader = false
+            isReaderStuck = FingerReader.shared.isStuck
+            if isReaderStuck { onAttention?() }
         }
     }
 

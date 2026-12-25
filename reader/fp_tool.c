@@ -41,7 +41,7 @@
 #define MAX_PROFILES       32
 /* SIGFM templates (Betterlife 347d:0304) are much larger than NBIS ones. */
 #define MAX_STORE_BYTES    (32 * 1024 * 1024)
-#define MAX_BLOB_BYTES     (1024 * 1024)
+#define MAX_BLOB_BYTES     (2 * 1024 * 1024)
 
 typedef struct {
     char id[64];
@@ -172,6 +172,20 @@ static void emit_error(int json_mode, const char *msg) {
         printf("}\n");
     } else {
         fprintf(stderr, "fp_tool error: %s\n", msg ? msg : "Unknown error");
+    }
+}
+
+/* The app explains what to do when the reader has to be restarted. */
+static void emit_device_error(int json_mode, FpDevice *dev, const char *what, const GError *err) {
+    char msg[256];
+    snprintf(msg, sizeof(msg), "%s %s: %s", what, fp_device_get_name(dev), err ? err->message : "unknown error");
+    if (json_mode && err && (g_error_matches(err, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO) ||
+                             g_error_matches(err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_TIMED_OUT))) {
+        printf("{\"event\":\"error\",\"code\":\"not_responding\",\"message\":");
+        print_json_escaped(msg);
+        printf("}\n");
+    } else {
+        emit_error(json_mode, msg);
     }
 }
 
@@ -969,16 +983,13 @@ static int cmd_enroll(const char *username, const char *store_path, const char *
 
     GError *gerr = NULL;
     if (!fp_device_open_sync(dev, cancel, &gerr)) {
-        char msg[256];
-        snprintf(msg, sizeof(msg), "Failed opening %s: %s",
-                 fp_device_get_name(dev), gerr ? gerr->message : "open error");
+        emit_device_error(json_mode, dev, "Failed opening", gerr);
         if (gerr) g_error_free(gerr);
         watchdog_stop(&wd);
         g_object_unref(cancel);
         g_object_unref(ctx);
         free(store);
         release_fp_lock(lock_fd);
-        emit_error(json_mode, msg);
         return 2;
     }
 
@@ -1273,9 +1284,13 @@ typedef struct {
 } MatchCtx;
 
 static void on_match_cb(FpDevice *dev, FpPrint *match, FpPrint *scanned, gpointer user_data, GError *err) {
-    (void)dev;
     (void)scanned;
     MatchCtx *mc = (MatchCtx *)user_data;
+    const char *touch = g_object_get_data(G_OBJECT(dev), "empreinte-touch");
+    if (touch && mc->json_mode) {
+        printf("{\"event\":\"touch\",%s}\n", touch);
+        fflush(stdout);
+    }
     if (err && mc->json_mode) {
         printf("{\"event\":\"retry\",\"code\":");
         print_json_escaped(retry_slug(err));
@@ -1287,6 +1302,42 @@ static void on_match_cb(FpDevice *dev, FpPrint *match, FpPrint *scanned, gpointe
         printf("{\"event\":\"no_match_scan\"}\n");
         fflush(stdout);
     }
+}
+
+/* A driver may add what it saw to the finger it recognised. */
+static void save_if_learned(ProfileStore *store, const char *store_path, StoredProfile *pr, FpPrint *print) {
+    guchar *blob = NULL;
+    gsize len = 0;
+    char *encoded = (char *)malloc(MAX_BLOB_BYTES);
+    char err[256];
+    if (encoded && fp_print_serialize(print, &blob, &len, NULL) && blob &&
+        b64_encode(blob, len, encoded, MAX_BLOB_BYTES) == 0 && strcmp(encoded, pr->print_b64) != 0) {
+        strcpy(pr->print_b64, encoded); /* same size */
+        (void)save_store(store_path, store, err, sizeof(err)); /* the finger was accepted either way */
+    }
+    g_free(blob);
+    free(encoded);
+}
+
+/* Whether the reader answers. Only asked of the drivers made for this project: others do not need it. */
+static int cmd_check(int json_mode) {
+    FpContext *ctx = fp_context_new();
+    glance_fp_enumerate(ctx);
+    FpDevice *dev = select_device(ctx, "betterlife347d", NULL);
+    GError *err = NULL;
+    int rc = 0;
+    if (dev) {
+        if (fp_device_open_sync(dev, NULL, &err)) {
+            fp_device_close_sync(dev, NULL, NULL);
+        } else {
+            emit_device_error(json_mode, dev, "Failed opening", err);
+            rc = 2;
+        }
+        g_clear_error(&err);
+    }
+    if (rc == 0 && json_mode) printf("{\"event\":\"ready\"}\n");
+    g_object_unref(ctx);
+    return rc;
 }
 
 static int cmd_verify(const char *username, const char *store_path, int root_only,
@@ -1401,9 +1452,7 @@ static int cmd_verify(const char *username, const char *store_path, int root_onl
 
     GError *gerr = NULL;
     if (!fp_device_open_sync(target_dev, cancel, &gerr)) {
-        char msg[256];
-        snprintf(msg, sizeof(msg), "Failed opening %s: %s",
-                 fp_device_get_name(target_dev), gerr ? gerr->message : "open error");
+        emit_device_error(json_mode, target_dev, "Failed opening", gerr);
         if (gerr) g_error_free(gerr);
         watchdog_stop(&wd);
         g_object_unref(cancel);
@@ -1411,7 +1460,6 @@ static int cmd_verify(const char *username, const char *store_path, int root_onl
         g_object_unref(ctx);
         free(store);
         release_fp_lock(lock_fd);
-        emit_error(json_mode, msg);
         return 2;
     }
 
@@ -1425,6 +1473,8 @@ static int cmd_verify(const char *username, const char *store_path, int root_onl
     gboolean can_identify = fp_device_has_feature(target_dev, FP_DEVICE_FEATURE_IDENTIFY);
     int attempts = (max_attempts > 0 && max_attempts <= 10) ? max_attempts : 3;
     int matched_profile_idx = -1;
+    FpPrint *matched_print = NULL;
+    GError *failure = NULL;
     int rc = 1;
     MatchCtx mctx = { .json_mode = json_mode };
 
@@ -1441,6 +1491,7 @@ static int cmd_verify(const char *username, const char *store_path, int root_onl
                     FpPrint *allow = g_ptr_array_index(gallery, gi);
                     if (matched == allow || fp_print_equal(matched, allow)) {
                         matched_profile_idx = gallery_idx[gi];
+                        matched_print = g_object_ref(allow);
                         break;
                     }
                 }
@@ -1453,13 +1504,15 @@ static int cmd_verify(const char *username, const char *store_path, int root_onl
                 if (matched) g_object_unref(matched);
                 if (gerr) {
                     int is_retry = (gerr->domain == FP_DEVICE_RETRY);
-                    g_error_free(gerr);
-                    gerr = NULL;
-                    if (!is_retry && g_cancellable_is_cancelled(cancel)) break;
-                    if (!is_retry) {
+                    if (!is_retry && !g_cancellable_is_cancelled(cancel)) {
+                        failure = gerr;
+                        gerr = NULL;
                         rc = 2;
                         break;
                     }
+                    g_error_free(gerr);
+                    gerr = NULL;
+                    if (!is_retry) break;
                 }
             }
         } else {
@@ -1511,6 +1564,9 @@ static int cmd_verify(const char *username, const char *store_path, int root_onl
         } else {
             printf("MATCH %s (%s)\n", m->name, m->driver);
         }
+        fflush(stdout);
+        if (matched_print && strcmp(m->driver, "betterlife347d") == 0)
+            save_if_learned(store, store_path, &store->items[matched_profile_idx], matched_print);
     } else if (rc == 1) {
         if (json_mode) {
             printf("{\"event\":\"no_match\",\"timedOut\":%s,\"cancelled\":%s}\n",
@@ -1519,9 +1575,11 @@ static int cmd_verify(const char *username, const char *store_path, int root_onl
             printf("NO_MATCH\n");
         }
     } else {
-        emit_error(json_mode, "Sensor verification error.");
+        emit_device_error(json_mode, target_dev, "Lost", failure);
     }
 
+    if (failure) g_error_free(failure);
+    if (matched_print) g_object_unref(matched_print);
     g_object_unref(cancel);
     g_ptr_array_unref(gallery);
     g_object_unref(ctx);
@@ -1534,6 +1592,7 @@ static void usage(void) {
     fprintf(stderr,
             "Usage:\n"
             "  fp_tool scan [--json]\n"
+            "  fp_tool check [--json]\n"
             "  fp_tool list --user <u > [--store <path>] [--root-only] [--json]\n"
             "  fp_tool enroll --user <u > [--store <path>] --name <label> [--finger <slug>] [--driver <d>] [--device-id <id>] [--timeout <sec>] [--json]\n"
             "  fp_tool set-enabled --user <u > [--store <path>] --id <id> --enabled <true|false> [--json]\n"
@@ -1580,6 +1639,9 @@ int main(int argc, char **argv) {
 
     if (strcmp(cmd, "scan") == 0) {
         return cmd_scan(json_mode);
+    }
+    if (strcmp(cmd, "check") == 0) {
+        return cmd_check(json_mode);
     }
 
     if (!username) {

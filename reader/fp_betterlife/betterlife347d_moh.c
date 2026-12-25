@@ -59,9 +59,14 @@
 #define BTL_MIN_ENROLL      50
 /* Keeps a finger of BTL_STAGES samples below fp_tool's 1 MiB limit. */
 #define BTL_MAX_FEATURES    280
-/* Impostors score 0 to 8 (12240 attempts on the NIST and libfprint sample
- * prints), genuine touches that overlap an enrolled sample hundreds or more. */
-#define BTL_SCORE_THRESHOLD 60
+/* Places that must coincide with one enrolled sample. On crops of public sample
+ * prints, other fingers reach 6 and 9 touches out of 10 of the right one 10 or more. */
+#define BTL_MIN_OVERLAP     10
+/* A touch that fewer samples than this recognise shows a part of the finger that
+ * is not well known yet: it is added to the finger, as Touch ID does. */
+#define BTL_WELL_KNOWN      3
+/* Samples added that way. The oldest one makes room, never an enrolled one. */
+#define BTL_LEARNED         12
 /* 2: features of the evened-out, enlarged image. */
 #define BTL_PRINT_VERSION   2
 
@@ -470,21 +475,16 @@ btl_dev_close (FpDevice *dev)
 /* ---- templates ---------------------------------------------------------------- */
 
 static GBytes *
-btl_extract (FpiDeviceBetterlife347d *self, int minimum)
+btl_extract (FpiDeviceBetterlife347d *self, int minimum, int maximum)
 {
   guint8 *features = NULL;
-  int n = sigfm_lite_extract_small (self->img, BTL_IMG_W, BTL_IMG_H, &features);
-  int kept = MIN (n, BTL_MAX_FEATURES);
+  int n = sigfm_lite_extract_small (self->img, BTL_IMG_W, BTL_IMG_H, maximum, &features);
   GBytes *sample = NULL;
 
   OPENSSL_cleanse (self->img, sizeof self->img);
   fp_dbg ("image has %d features (minimum %d)", n, minimum);
-  /* They are sorted by position: thin them out evenly. */
-  for (int i = 1; n > kept && i < kept; i++)
-    memmove (features + (gsize) i * SIGFM_LITE_FEATURE_LEN,
-             features + (gsize) i * n / kept * SIGFM_LITE_FEATURE_LEN, SIGFM_LITE_FEATURE_LEN);
   if (n >= minimum)
-    sample = g_bytes_new (features, (gsize) kept * SIGFM_LITE_FEATURE_LEN);
+    sample = g_bytes_new (features, (gsize) n * SIGFM_LITE_FEATURE_LEN);
   if (features && n > 0)
     OPENSSL_cleanse (features, (gsize) n * SIGFM_LITE_FEATURE_LEN);
   free (features);
@@ -492,7 +492,7 @@ btl_extract (FpiDeviceBetterlife347d *self, int minimum)
 }
 
 static void
-btl_fill_print (FpPrint *print, GPtrArray *samples)
+btl_set_samples (FpPrint *print, GPtrArray *samples)
 {
   GVariantBuilder builder;
 
@@ -506,40 +506,75 @@ btl_fill_print (FpPrint *print, GPtrArray *samples)
                                    g_variant_new_fixed_array (G_VARIANT_TYPE_BYTE, data, len, 1));
     }
 
-  fpi_print_set_type (print, FPI_PRINT_RAW);
-  fpi_print_set_device_stored (print, FALSE);
   g_object_set (print, "fpi-data",
                 g_variant_new ("(uaay)", (guint32) BTL_PRINT_VERSION, &builder), NULL);
 }
 
-static gboolean
-btl_print_matches (FpPrint *print, GBytes *scan)
+static GVariant *
+btl_get_samples (FpPrint *print)
 {
   g_autoptr(GVariant) var = NULL;
-  g_autoptr(GVariant) samples = NULL;
+  GVariant *samples = NULL;
   guint32 version = 0;
-  gsize scan_len;
-  gconstpointer scan_data = g_bytes_get_data (scan, &scan_len);
 
   g_object_get (print, "fpi-data", &var, NULL);
   if (!var || !g_variant_is_of_type (var, G_VARIANT_TYPE ("(uaay)")))
-    return FALSE;
+    return NULL;
   g_variant_get (var, "(u@aay)", &version, &samples);
   if (version != BTL_PRINT_VERSION)
-    return FALSE;
+    g_clear_pointer (&samples, g_variant_unref);
+  return samples;
+}
 
-  for (gsize i = 0; i < g_variant_n_children (samples); i++)
+/* How many samples of the finger recognise this touch, BTL_WELL_KNOWN at most. */
+static int
+btl_count_matches (FpPrint *print, GBytes *scan, int *overlap, int *turn)
+{
+  g_autoptr(GVariant) samples = btl_get_samples (print);
+  gsize scan_len;
+  gconstpointer scan_data = g_bytes_get_data (scan, &scan_len);
+  int matches = 0;
+
+  for (gsize i = 0; samples && i < g_variant_n_children (samples) && matches < BTL_WELL_KNOWN; i++)
     {
       g_autoptr(GVariant) child = g_variant_get_child_value (samples, i);
       gsize len = 0;
       gconstpointer data = g_variant_get_fixed_array (child, &len, 1);
-      int score = data ? sigfm_lite_score (data, len, scan_data, scan_len) : -1;
+      int angle = 0;
+      int places = data ? sigfm_lite_overlap (data, len, scan_data, scan_len, &angle) : -1;
 
-      fp_dbg ("sample %zu score %d (threshold %d)", i, score, BTL_SCORE_THRESHOLD);
-      if (score >= BTL_SCORE_THRESHOLD)
-        return TRUE;
+      fp_dbg ("sample %zu: %d places at %d degrees", i, places, angle);
+      if (places > *overlap)
+        {
+          *overlap = places;
+          *turn = angle;
+        }
+      if (places >= BTL_MIN_OVERLAP)
+        matches++;
     }
-  return FALSE;
+  return matches;
+}
+
+/* fp_tool notices that the print changed, and saves it. */
+static void
+btl_learn (FpPrint *print, GBytes *scan)
+{
+  g_autoptr(GVariant) known = btl_get_samples (print);
+  g_autoptr(GPtrArray) samples = g_ptr_array_new_with_free_func ((GDestroyNotify) g_bytes_unref);
+  gsize n = g_variant_n_children (known);
+
+  for (gsize i = 0; i < n; i++)
+    {
+      g_autoptr(GVariant) child = g_variant_get_child_value (known, i);
+
+      if (i == BTL_STAGES && n >= BTL_STAGES + BTL_LEARNED)
+        continue;
+      g_ptr_array_add (samples, g_variant_get_data_as_bytes (child));
+    }
+  /* The strongest features come first. */
+  g_ptr_array_add (samples, g_bytes_new_from_bytes (scan, 0, MIN (g_bytes_get_size (scan),
+                                                                  BTL_MAX_FEATURES * SIGFM_LITE_FEATURE_LEN)));
+  btl_set_samples (print, samples);
 }
 
 /* ---- capture ------------------------------------------------------------------- */
@@ -566,9 +601,12 @@ btl_handle_image (FpiDeviceBetterlife347d *self, FpiSsm *ssm)
 {
   FpDevice *dev = FP_DEVICE (self);
   gboolean enrolling = fpi_device_get_current_action (dev) == FPI_DEVICE_ACTION_ENROLL;
-  g_autoptr(GBytes) sample = btl_extract (self, enrolling ? BTL_MIN_ENROLL : BTL_MIN_FEATURES);
+  g_autoptr(GBytes) sample = enrolling ?
+                             btl_extract (self, BTL_MIN_ENROLL, BTL_MAX_FEATURES) :
+                             btl_extract (self, BTL_MIN_FEATURES, SIGFM_LITE_MAX_FEATURES);
   GPtrArray *gallery = NULL;
   FpPrint *match = NULL;
+  int matches = 0, overlap = 0, turn = 0;
 
   self->image_us = g_get_monotonic_time ();
 
@@ -595,11 +633,21 @@ btl_handle_image (FpiDeviceBetterlife347d *self, FpiSsm *ssm)
 
   fpi_device_get_identify_data (dev, &gallery);
   for (guint i = 0; sample && i < gallery->len && !match; i++)
-    if (btl_print_matches (g_ptr_array_index (gallery, i), sample))
-      match = g_ptr_array_index (gallery, i);
+    {
+      matches = btl_count_matches (g_ptr_array_index (gallery, i), sample, &overlap, &turn);
+      if (matches > 0)
+        match = g_ptr_array_index (gallery, i);
+    }
 
   if (!match && btl_ignore_bounce (self, ssm))
     return;
+  if (match && matches < BTL_WELL_KNOWN && g_bytes_get_size (sample) >= BTL_MIN_ENROLL * SIGFM_LITE_FEATURE_LEN)
+    btl_learn (match, sample);
+  /* For the log of the app: numbers only, nothing about the finger itself. */
+  g_object_set_data_full (G_OBJECT (dev), "empreinte-touch",
+                          g_strdup_printf ("\"points\":%d,\"places\":%d,\"turn\":%d",
+                                           sample ? (int) (g_bytes_get_size (sample) / SIGFM_LITE_FEATURE_LEN) : 0,
+                                           overlap, turn), g_free);
   if (sample)
     fpi_device_identify_report (dev, match, NULL, NULL);
   else
@@ -726,7 +774,9 @@ btl_enroll_done (FpiSsm *ssm, FpDevice *dev, GError *error)
   if (!error)
     {
       fpi_device_get_enroll_data (dev, &print);
-      btl_fill_print (print, self->samples);
+      fpi_print_set_type (print, FPI_PRINT_RAW);
+      fpi_print_set_device_stored (print, FALSE);
+      btl_set_samples (print, self->samples);
       g_object_ref (print);
     }
   g_clear_pointer (&self->samples, g_ptr_array_unref);

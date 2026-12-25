@@ -56,6 +56,7 @@ nonisolated final class FingerReader: @unchecked Sendable {
     private let lock = NSLock()
     private var activeProcess: Process?
     private var cachedFingers: (date: Date, fingers: [Finger])?
+    private var isStuckNow = false
 
     static var tool: URL {
         (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("reader/fp_tool")
@@ -65,6 +66,37 @@ nonisolated final class FingerReader: @unchecked Sendable {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Empreinte/fingers", isDirectory: true)
             .appendingPathComponent("\(NSUserName()).json")
+    }
+
+    // MARK: - State of the reader
+
+    /// The reader is connected but does not answer: only cutting its power helps.
+    var isStuck: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isStuckNow
+    }
+
+    private func noteState(from event: [String: Any]) {
+        let isStuck: Bool
+        switch event["event"] as? String {
+        case "ready", "listening", "enroll_start": isStuck = false
+        case "error" where event["code"] as? String == "not_responding": isStuck = true
+        default: return
+        }
+        lock.lock()
+        let hasChanged = isStuck != isStuckNow
+        isStuckNow = isStuck
+        lock.unlock()
+        if hasChanged { EventLog.write(isStuck ? "reader: does not answer" : "reader: answers again") }
+    }
+
+    /// Asks the reader whether it answers. Takes up to a quarter of a minute when it does not.
+    func check() {
+        guard let output = runToEnd(["check", "--json"]) else { return }
+        for line in output.split(separator: 0x0A) {
+            if let event = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] { noteState(from: event) }
+        }
     }
 
     // MARK: - Fingers
@@ -226,9 +258,13 @@ nonisolated final class FingerReader: @unchecked Sendable {
                         switch event["event"] as? String {
                         case "no_match": end.timedOut = event["timedOut"] as? Bool ?? false
                         case "no_match_scan": end.comparedFinger = true
+                        case "touch":
+                            let (points, places, turn) = (event["points"] ?? 0, event["places"] ?? 0, event["turn"] ?? 0)
+                            EventLog.write("touch: \(points) points, \(places) in place, turned by \(turn)°")
                         case "error": end.error = event["message"] as? String
                         default: break
                         }
+                        self.noteState(from: event)
                         onEvent(event)
                     }
                 }

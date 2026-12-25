@@ -14,6 +14,7 @@ struct MainView: View {
         Form {
             header
             if model.isGlanceRunning { glanceWarning }
+            if model.isReaderStuck { readerWarning }
             setup
             fingers
             options
@@ -47,7 +48,7 @@ struct MainView: View {
     }
 
     private var title: String {
-        if model.blockMessage != nil, model.isSetUp { return L("En pause", "Paused") }
+        if model.blockMessage != nil || model.isReaderStuck, model.isSetUp { return L("En pause", "Paused") }
         return model.isSetUp
             ? L("Tout est prêt", "Ready")
             : L("Encore quelques réglages", "A few things to set up")
@@ -69,6 +70,22 @@ struct MainView: View {
                 Text(L("Glance est ouvert", "Glance is running"))
                 Text(L("Les deux apps se gêneraient : Empreinte attend que Glance soit fermé.",
                        "The two apps would conflict: Empreinte waits until Glance is closed."))
+            }
+        }
+    }
+
+    private var readerWarning: some View {
+        Section {
+            LabeledContent {
+                if model.isCheckingReader {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(L("Réessayer", "Try Again")) { model.checkReader() }
+                }
+            } label: {
+                Text(L("Le lecteur ne répond plus", "The reader does not answer"))
+                Text(L("Éteins le Mac (un redémarrage ne suffit pas), attends dix secondes, puis rallume-le. Un lecteur externe : débranche-le et rebranche-le.",
+                       "Shut the Mac down (a restart is not enough), wait ten seconds, then turn it on again. An external reader: unplug it and plug it in again."))
             }
         }
     }

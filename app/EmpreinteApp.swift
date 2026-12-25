@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         EventLog.write("started \(EmpreinteApp.version)")
         model.onAttention = { [weak self] in self?.showWindow() }
         model.openVault()
+        model.checkReader()
         SudoPrompt.shared.start()
         Updater.shared.canRestart = { [weak self] in
             self?.window?.isVisible != true && !model.isOpeningVault

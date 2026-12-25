@@ -2,6 +2,7 @@ name: Build
 
 # Builds the app, with the version at the top of CHANGELOG.md.
 # The Publish workflow releases this very build, without compiling again.
+# The longer checks are in tests.yml, so that nobody waits for them.
 on:
   push:
     branches: [main]
@@ -16,8 +17,8 @@ jobs:
     # Intel runner: the app is Intel only, like the PCs it is made for.
     # Keep macOS 26 or later: with an older SDK the app loses the Tahoe look.
     runs-on: macos-26-intel
-    # Normally 4 minutes. A runner sometimes gets stuck, and GitHub would wait for 6 hours.
-    timeout-minutes: 12
+    # Normally 1 to 3 minutes. A runner sometimes gets stuck, and GitHub would wait for 6 hours.
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
 
@@ -31,12 +32,3 @@ jobs:
           path: |
             build/Empreinte.zip
             build/Empreinte.zip.sha256
-
-      - name: Try the update and the windows
-        run: bash tests/mac.sh build/screenshots
-
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: Screenshots
-          path: build/screenshots
