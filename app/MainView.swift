@@ -2,8 +2,19 @@
 //  MainView.swift
 //  Empreinte
 //
+//  The window once everything is set up: fingers and what they are used for. The rest is under Advanced.
+//
 
 import SwiftUI
+import UniformTypeIdentifiers
+
+struct RootView: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        if model.isOnboarding { OnboardingView(model: model) } else { MainView(model: model) }
+    }
+}
 
 struct MainView: View {
     @Bindable var model: AppModel
@@ -16,18 +27,16 @@ struct MainView: View {
             header
             if model.isGlanceRunning { glanceWarning }
             if model.isReaderStuck { readerWarning }
-            setup
+            if !model.hasAccessibility { accessibility }
+            if !model.hasPassword || !model.isVaultReady || model.isChangingPassword { password }
+            if case .available(let version) = updater.state { newVersion(version) }
             fingers
-            options
-            updates
-            help
+            uses
+            advanced
         }
         .formStyle(.grouped)
-        .frame(width: 500)
-        .frame(minHeight: 420, idealHeight: 680)
-        .sheet(isPresented: $model.isEnrolling, onDismiss: { model.endEnrollment() }) {
-            EnrollView(model: model)
-        }
+        .frame(width: 500, height: model.showsAdvanced ? 680 : 520)
+        .sheet(isPresented: $model.isSheetShown, onDismiss: { model.sheetDidClose() }) { FingerSheet(model: model) }
     }
 
     // MARK: - Status
@@ -35,7 +44,7 @@ struct MainView: View {
     private var header: some View {
         Section {
             HStack(spacing: 16) {
-                FingerprintGlyphView(size: 54, progress: model.isSetUp ? 1 : 0.35)
+                FingerprintGlyphView(size: 54, progress: model.isSetUp ? (model.isPaused ? 0 : 1) : 0.35)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.title3.weight(.semibold))
                     Text(subtitle)
@@ -50,10 +59,8 @@ struct MainView: View {
     }
 
     private var title: String {
-        if model.blockMessage != nil || model.isReaderStuck, model.isSetUp { return L("En pause", "Paused") }
-        return model.isSetUp
-            ? L("Tout est prêt", "Ready")
-            : L("Encore quelques réglages", "A few things to set up")
+        if model.isSetUp { return model.isPaused ? L("En pause", "Paused") : L("Tout est prêt", "Ready") }
+        return L("Encore quelques réglages", "A few things to set up")
     }
 
     private var subtitle: String {
@@ -92,36 +99,46 @@ struct MainView: View {
         }
     }
 
-    // MARK: - Setup
-
-    private var setup: some View {
-        Section(L("Autorisation et mot de passe", "Permission and password")) {
+    private func newVersion(_ version: String) -> some View {
+        Section {
             LabeledContent {
-                if model.hasAccessibility {
-                    done
-                } else {
-                    Button(L("Autoriser…", "Allow…")) { model.requestAccessibility() }
-                }
+                Button(L("Installer", "Install")) { Task { await updater.install() } }
+            } label: {
+                Text(L("La version \(version) est disponible", "Version \(version) is available"))
+            }
+        }
+    }
+
+    // MARK: - Permission and password
+
+    private var accessibility: some View {
+        Section {
+            LabeledContent {
+                Button(L("Autoriser…", "Allow…")) { model.requestAccessibility() }
             } label: {
                 Text(L("Accessibilité", "Accessibility"))
                 Text(L("Pour saisir le mot de passe à ta place.", "To type the password for you."))
             }
+        }
+    }
 
+    @ViewBuilder
+    private var password: some View {
+        Section {
             if model.hasPassword && !model.isChangingPassword {
                 LabeledContent {
-                    HStack(spacing: 10) {
-                        if model.isVaultReady {
-                            done
-                        } else if model.isOpeningVault {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Button(L("Autoriser…", "Allow…")) { model.openVault() }
-                        }
-                        Button(L("Changer…", "Change…")) { model.isChangingPassword = true }
+                    if model.isOpeningVault {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(L("Autoriser…", "Allow…")) { model.openVault() }
                     }
                 } label: {
-                    Text(L("Mot de passe du Mac", "Mac password"))
-                    Text(passwordStatus)
+                    Text(L("Accès au trousseau", "Access to the keychain"))
+                    Text(model.isOpeningVault
+                        ? L("macOS te demande l'accès au trousseau : choisis « Toujours autoriser ».",
+                            "macOS asks for access to the keychain: choose “Always Allow”.")
+                        : L("Empreinte n'a pas accès au trousseau et ne peut rien déverrouiller.",
+                            "Empreinte has no access to the keychain and can't unlock anything."))
                 }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
@@ -152,30 +169,23 @@ struct MainView: View {
         }
     }
 
-    private var passwordStatus: String {
-        if model.isVaultReady { return L("Gardé dans ton trousseau.", "Kept in your keychain.") }
-        return model.isOpeningVault
-            ? L("macOS te demande l'accès au trousseau : choisis « Toujours autoriser ».",
-                "macOS asks for access to the keychain: choose “Always Allow”.")
-            : L("Empreinte n'a pas accès au trousseau et ne peut rien déverrouiller.",
-                "Empreinte has no access to the keychain and can't unlock anything.")
-    }
-
-    private var done: some View {
-        Image(systemName: "checkmark.circle.fill")
-            .foregroundStyle(.green)
-            .accessibilityLabel(L("Fait", "Done"))
-    }
-
     // MARK: - Fingers
 
     private var fingers: some View {
         Section(L("Doigts", "Fingers")) {
             ForEach(model.fingers) { finger in
-                LabeledContent(finger.name) {
-                    Button(L("Supprimer", "Delete"), role: .destructive) { model.delete(finger) }
-                        .disabled(model.isTesting)
+                HStack(spacing: 12) {
+                    FingerprintGlyphView(size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(finger.name)
+                        if let action = preferences.fingerActions[finger.id] {
+                            Text(action.label).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    fingerMenu(finger)
                 }
+                .disabled(model.isTesting)
             }
             HStack {
                 Button(model.fingers.isEmpty ? L("Ajouter un doigt…", "Add a finger…") : L("Ajouter…", "Add…")) {
@@ -193,9 +203,51 @@ struct MainView: View {
         }
     }
 
-    // MARK: - Options
+    private func fingerMenu(_ finger: Finger) -> some View {
+        Menu {
+            if model.canUseActions {
+                Section(L("Quand le Mac est déverrouillé, ce doigt…", "While the Mac is unlocked, this finger…")) {
+                    actionButton(L("Ne fait rien", "Does nothing"), nil, finger)
+                    actionButton(L("Verrouille l'écran", "Locks the screen"), .lockScreen, finger)
+                    Menu(L("Lance un raccourci", "Runs a Shortcut")) {
+                        ForEach(model.shortcuts, id: \.self) { actionButton($0, .shortcut($0), finger) }
+                        if model.shortcuts.isEmpty { Text(L("Aucun raccourci", "No Shortcut")) }
+                    }
+                    Button(L("Ouvre une app…", "Opens an app…")) { chooseApp(for: finger) }
+                }
+            }
+            Button(L("Supprimer ce doigt…", "Delete this finger…"), role: .destructive) { model.delete(finger) }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(L("Options", "Options"))
+    }
 
-    private var options: some View {
+    private func actionButton(_ title: String, _ action: FingerAction?, _ finger: Finger) -> some View {
+        Button {
+            model.setAction(action, for: finger)
+        } label: {
+            if preferences.fingerActions[finger.id] == action {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
+    }
+
+    private func chooseApp(for finger: Finger) {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        if panel.runModal() == .OK, let url = panel.url { model.setAction(.app(url.path), for: finger) }
+    }
+
+    // MARK: - Uses
+
+    private var uses: some View {
         Section(L("Utiliser le doigt pour", "Use a finger for")) {
             Toggle(isOn: $preferences.unlocksScreen) {
                 Text(L("Déverrouiller l'écran", "Unlocking the screen"))
@@ -208,106 +260,92 @@ struct MainView: View {
             }
             .onChange(of: preferences.answersPrompts) { model.prompts.preferencesChanged() }
 
-            LabeledContent {
-                HStack(spacing: 10) {
-                    if model.isChangingSudo { ProgressView().controlSize(.small) }
-                    switch model.sudo {
-                    case .off:
-                        Button(L("Activer…", "Turn on…")) { model.changeSudo(.install) }
-                    case .on:
-                        Button(L("Désactiver…", "Turn off…")) { model.changeSudo(.uninstall) }
-                    case .otherFingers, .oldProgram:
-                        Button(L("Mettre à jour…", "Update…")) {
-                            model.changeSudo(model.sudo == .oldProgram ? .updateProgram : .install)
-                        }
-                        Button(L("Désactiver…", "Turn off…")) { model.changeSudo(.uninstall) }
+            SudoToggle(model: model)
+            if model.sudo == .otherFingers || model.sudo == .oldProgram {
+                LabeledContent {
+                    Button(L("Mettre à jour…", "Update…")) {
+                        model.changeSudo(model.sudo == .oldProgram ? .updateProgram : .install)
                     }
+                    .disabled(model.isChangingSudo)
+                } label: {
+                    Text(model.sudo == .otherFingers
+                        ? L("Tes doigts ont changé : mets sudo à jour pour que le Terminal suive.",
+                            "Your fingers changed: update sudo so that Terminal follows.")
+                        : L("L'app a changé : mets sudo à jour pour que le Terminal suive.",
+                            "The app changed: update sudo so that Terminal follows."))
+                        .foregroundStyle(.orange)
                 }
-                .disabled(model.isChangingSudo || model.fingers.isEmpty && model.sudo == .off)
-            } label: {
-                Text(L("La commande sudo du Terminal", "The sudo command in Terminal"))
-                Text(sudoStatus)
             }
+        }
+    }
 
-            Toggle(isOn: $preferences.showsIndicator) {
-                Text(L("Afficher l'empreinte pendant l'attente", "Show the fingerprint while waiting"))
+    // MARK: - Advanced
+
+    private var advanced: some View {
+        Section {
+            Button {
+                withAnimation { model.showsAdvanced.toggle() }
+            } label: {
+                HStack {
+                    Text(L("Avancé", "Advanced"))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(model.showsAdvanced ? 90 : 0))
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            if model.showsAdvanced { advancedRows }
+        }
+    }
+
+    @ViewBuilder
+    private var advancedRows: some View {
+        Group {
             Toggle(isOn: Binding(get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) })) {
                 Text(L("Ouvrir Empreinte au démarrage", "Open Empreinte at login"))
             }
-        }
-    }
-
-    private var sudoStatus: String {
-        if let error = model.sudoError { return error }
-        switch model.sudo {
-        case .off: return L("Désactivé.", "Off.")
-        case .on: return L("Activé.", "On.")
-        case .otherFingers: return L("Tes doigts ont changé : clique sur Mettre à jour pour que le Terminal suive.",
-                                      "Your fingers changed: click Update so Terminal follows.")
-        case .oldProgram: return L("L'app a changé : clique sur Mettre à jour pour que le Terminal suive.",
-                                    "The app changed: click Update so Terminal follows.")
-        }
-    }
-}
-
-// MARK: - Help
-
-private extension MainView {
-    var help: some View {
-        Section(L("Un problème ?", "Something wrong?")) {
-            LabeledContent {
-                Button(hasCopiedDiagnostic ? L("Copié", "Copied") : L("Copier", "Copy")) { copyDiagnostic() }
-                Button(L("Signaler…", "Report…")) {
-                    if let page = URL(string: "https://github.com/thymidin/Empreinte/issues/new/choose") { NSWorkspace.shared.open(page) }
-                }
-            } label: {
-                Text(L("Diagnostic", "Diagnostic"))
-                Text(L("Lecteur, appareils USB et journal. Ni mot de passe ni empreinte.",
-                       "Reader, USB devices and log. No password, no fingerprint."))
+            Toggle(isOn: $preferences.showsIndicator) {
+                Text(L("Afficher l'empreinte pendant l'attente", "Show the fingerprint while waiting"))
             }
-        }
-    }
-
-    func copyDiagnostic() {
-        let settings = "Accessibility \(model.hasAccessibility), password \(model.hasPassword), keychain \(model.isVaultReady), "
-            + "fingers \(model.fingers.count), sudo \(model.sudo), reader stuck \(model.isReaderStuck)"
-        Task {
-            let text = await Task.detached { Diagnostic.text(settings: settings) }.value
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            hasCopiedDiagnostic = true
-            try? await Task.sleep(for: .seconds(3))
-            hasCopiedDiagnostic = false
-        }
-    }
-}
-
-// MARK: - Updates
-
-private extension MainView {
-    var updates: some View {
-        Section(L("Mises à jour", "Updates")) {
-            Picker(L("Quand une nouvelle version sort", "When a new version is out"), selection: $preferences.updateMode) {
-                ForEach(UpdateMode.allCases) { Text($0.label).tag($0) }
+            Toggle(isOn: $preferences.playsSound) {
+                Text(L("Jouer un son quand le doigt est reconnu", "Play a sound when a finger is recognized"))
             }
             LabeledContent {
-                switch updater.state {
-                case .checking, .installing:
-                    ProgressView().controlSize(.small)
-                case .available:
-                    Button(L("Installer", "Install")) { Task { await updater.install() } }
-                case .idle, .upToDate, .failed:
-                    Button(L("Rechercher", "Check Now")) { Task { await updater.check() } }
-                }
+                Button(L("Changer…", "Change…")) { model.isChangingPassword = true }
+                    .disabled(!model.hasPassword || model.isChangingPassword)
             } label: {
-                Text(L("Empreinte \(EmpreinteApp.version) bêta", "Empreinte \(EmpreinteApp.version) beta"))
-                if let updateStatus { Text(updateStatus) }
+                Text(L("Mot de passe du Mac", "Mac password"))
+                Text(L("Gardé dans ton trousseau.", "Kept in your keychain."))
             }
+            updates
+            help
         }
     }
 
-    var updateStatus: String? {
+    @ViewBuilder
+    private var updates: some View {
+        Picker(L("Quand une nouvelle version sort", "When a new version is out"), selection: $preferences.updateMode) {
+            ForEach(UpdateMode.allCases) { Text($0.label).tag($0) }
+        }
+        LabeledContent {
+            switch updater.state {
+            case .checking, .installing:
+                ProgressView().controlSize(.small)
+            case .available:
+                Button(L("Installer", "Install")) { Task { await updater.install() } }
+            case .idle, .upToDate, .failed:
+                Button(L("Rechercher", "Check Now")) { Task { await updater.check() } }
+            }
+        } label: {
+            Text(L("Empreinte \(EmpreinteApp.version) bêta", "Empreinte \(EmpreinteApp.version) beta"))
+            if let updateStatus { Text(updateStatus) }
+        }
+    }
+
+    private var updateStatus: String? {
         switch updater.state {
         case .idle: return nil
         case .checking: return L("Recherche…", "Checking…")
@@ -317,91 +355,31 @@ private extension MainView {
         case .failed(let reason): return reason
         }
     }
-}
 
-// MARK: - Enrollment
-
-private struct EnrollView: View {
-    @Bindable var model: AppModel
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Text(title).font(.title3.weight(.semibold))
-            FingerprintGlyphView(size: 120, progress: progress, showsCheckmark: model.enrollment == .done)
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(height: 52, alignment: .top)
-
-            if model.enrollment == .choosing {
-                Picker(L("Doigt", "Finger"), selection: $model.fingerName) {
-                    ForEach(AppModel.fingerNames, id: \.self) { Text($0).tag($0) }
-                }
-                .frame(width: 240)
+    private var help: some View {
+        LabeledContent {
+            Button(hasCopiedDiagnostic ? L("Copié", "Copied") : L("Copier", "Copy")) { copyDiagnostic() }
+            Button(L("Signaler…", "Report…")) {
+                if let page = URL(string: "https://github.com/thymidin/Empreinte/issues/new/choose") { NSWorkspace.shared.open(page) }
             }
-
-            HStack {
-                switch model.enrollment {
-                case .choosing:
-                    Button(L("Annuler", "Cancel")) { model.endEnrollment() }.keyboardShortcut(.cancelAction)
-                    Button(L("Commencer", "Start")) { model.startReading() }.keyboardShortcut(.defaultAction)
-                case .reading:
-                    Button(L("Annuler", "Cancel")) { model.endEnrollment() }.keyboardShortcut(.cancelAction)
-                case .failed:
-                    Button(L("Fermer", "Close")) { model.endEnrollment() }.keyboardShortcut(.cancelAction)
-                    Button(L("Recommencer", "Try again")) { model.startReading() }.keyboardShortcut(.defaultAction)
-                case .done:
-                    Button(L("Terminé", "Done")) { model.endEnrollment() }.keyboardShortcut(.defaultAction)
-                }
-            }
-        }
-        .padding(28)
-        .frame(width: 380)
-    }
-
-    private var progress: Double {
-        switch model.enrollment {
-        case .choosing: return 0
-        case .reading, .failed: return Double(model.enrollStep) / Double(max(model.enrollTotal, 1))
-        case .done: return 1
+        } label: {
+            Text(L("Diagnostic", "Diagnostic"))
+            Text(L("Lecteur, appareils USB et journal. Ni mot de passe ni empreinte.",
+                   "Reader, USB devices and log. No password, no fingerprint."))
         }
     }
 
-    private var title: String {
-        switch model.enrollment {
-        case .choosing: return L("Ajouter un doigt", "Add a finger")
-        case .reading: return model.fingerName
-        case .failed: return L("Enregistrement interrompu", "Enrollment stopped")
-        case .done: return L("Doigt enregistré", "Finger added")
-        }
-    }
-
-    private var message: String {
-        switch model.enrollment {
-        case .choosing:
-            return L("Tu poseras ce doigt une vingtaine de fois. Plus tu varies la position, mieux il sera reconnu.",
-                     "You will touch the reader about twenty times. The more you vary the position, the better.")
-        case .reading:
-            if model.enrollWasUnclear { return L("Mal lu. Repose le doigt bien à plat.", "Not read clearly. Place your finger flat.") }
-            if model.enrollStep == 0 { return L("Pose le doigt sur le lecteur, puis relève-le.", "Touch the reader, then lift your finger.") }
-            let count = "\(model.enrollStep)/\(model.enrollTotal)"
-            return hint + "\n" + count
-        case .failed(let reason):
-            return reason
-        case .done:
-            return L("Il est prêt à être utilisé.", "It is ready to use.")
-        }
-    }
-
-    /// Asks for the parts of the finger that a tiny sensor would otherwise never see.
-    private var hint: String {
-        switch model.enrollStep * 5 / max(model.enrollTotal, 1) {
-        case 0: return L("Repose-le au centre.", "Again, in the centre.")
-        case 1: return L("Maintenant, plutôt le bout du doigt.", "Now closer to the tip.")
-        case 2: return L("Maintenant, le côté gauche du doigt.", "Now the left side of the finger.")
-        case 3: return L("Maintenant, le côté droit du doigt.", "Now the right side of the finger.")
-        default: return L("Pour finir, comme tu le poses d'habitude.", "Finally, the way you usually place it.")
+    private func copyDiagnostic() {
+        let settings = "Accessibility \(model.hasAccessibility), password \(model.hasPassword), keychain \(model.isVaultReady), "
+            + "fingers \(model.fingers.count), actions \(preferences.fingerActions.count), sudo \(model.sudo), "
+            + "reader stuck \(model.isReaderStuck)"
+        Task {
+            let text = await Task.detached { Diagnostic.text(settings: settings) }.value
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            hasCopiedDiagnostic = true
+            try? await Task.sleep(for: .seconds(3))
+            hasCopiedDiagnostic = false
         }
     }
 }

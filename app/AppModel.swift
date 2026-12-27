@@ -13,6 +13,7 @@ import Observation
 final class AppModel {
     let lockScreen: LockScreenCoordinator
     let prompts: PromptCoordinator
+    let actions: FingerActions
 
     private(set) var hasAccessibility = KeystrokeInjector.isAccessibilityTrusted()
     private(set) var hasPassword = PasswordVault.hasPassword()
@@ -45,12 +46,27 @@ final class AppModel {
         case done
         case failed(String)
     }
-    var isEnrolling = false
+    private(set) var isEnrolling = false
     var fingerName = AppModel.fingerNames[0]
     private(set) var enrollment: Enrollment = .choosing
     private(set) var enrollStep = 0
     private(set) var enrollTotal = 20
     private(set) var enrollWasUnclear = false
+
+    // Who is asking
+    private(set) var isAuthorizing = false
+    private(set) var isCheckingAuthorization = false
+    private(set) var authorizationMessage = ""
+    var authorizationInput = ""
+    /// Not asked again for a while.
+    @ObservationIgnored private var authorizedUntil = Date.distantPast
+    @ObservationIgnored private var afterAuthorization: (() -> Void)?
+
+    // Window
+    private(set) var isOnboarding = false
+    var showsAdvanced = false
+    private(set) var shortcuts: [String] = []
+    private static let onboardingKey = "hasBeenSetUp"
 
     // Test
     private(set) var isTesting = false
@@ -72,9 +88,20 @@ final class AppModel {
     init() {
         let lockScreen = LockScreenCoordinator()
         self.lockScreen = lockScreen
-        prompts = PromptCoordinator(lockScreen: lockScreen)
+        let prompts = PromptCoordinator(lockScreen: lockScreen)
+        self.prompts = prompts
+        let actions = FingerActions(lockScreen: lockScreen, prompts: prompts)
+        self.actions = actions
+        SudoPrompt.shared.onReaderNeeded = { [weak actions] seconds in actions?.leaveReader(for: seconds) }
+
+        let defaults = UserDefaults.standard
+        if hasAccessibility, hasPassword, !fingers.isEmpty { defaults.set(true, forKey: Self.onboardingKey) }
+        isOnboarding = !defaults.bool(forKey: Self.onboardingKey)
+
         lockScreen.onUnlock = { [weak self] in
             guard let self else { return }
+            // The finger that has just unlocked the Mac may still be on the reader.
+            self.actions.leaveReader(for: 2)
             // The lock screen only had room for a few words about it.
             if FingerReader.shared.isStuck { self.checkReader() }
             if self.isVaultPostponed { self.openVault() }
@@ -82,12 +109,42 @@ final class AppModel {
     }
 
     var isSetUp: Bool { hasAccessibility && hasPassword && isVaultReady && !fingers.isEmpty }
+    var isPaused: Bool { blockMessage != nil || isReaderStuck || isGlanceRunning }
+
+    // MARK: - Menu bar
+
+    enum Health {
+        case ready, paused, needsAttention
+    }
+
+    var health: Health {
+        if !isSetUp || isReaderStuck { return .needsAttention }
+        return isPaused ? .paused : .ready
+    }
+
+    var healthText: String {
+        if isReaderStuck { return L("Le lecteur ne répond plus", "The reader does not answer") }
+        if !isSetUp { return L("Encore quelques réglages", "A few things to set up") }
+        if isGlanceRunning { return L("En pause : Glance est ouvert", "Paused: Glance is running") }
+        return blockMessage == nil ? L("Prêt", "Ready") : L("En pause : mot de passe demandé", "Paused: password needed")
+    }
+
+    /// Cheap enough to be called all day long.
+    func refreshHealth() {
+        hasAccessibility = KeystrokeInjector.isAccessibilityTrusted()
+        isVaultReady = PasswordVault.isReady
+        fingers = FingerReader.shared.fingers()
+        isGlanceRunning = OtherApps.isGlanceRunning
+        isReaderStuck = FingerReader.shared.isStuck
+        blockMessage = FingerprintPolicy.shared.blockMessage
+    }
 
     // MARK: - Refresh while the window is open
 
     func windowDidOpen() {
         guard refreshTask == nil else { return }
         lookForReader()
+        Task { shortcuts = await Task.detached { FingerActions.shortcuts() }.value }
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.refresh()
@@ -100,7 +157,12 @@ final class AppModel {
         refreshTask?.cancel()
         refreshTask = nil
         passwordInput = ""
-        if isEnrolling { endEnrollment() }
+        sheetDidClose()
+    }
+
+    func endOnboarding() {
+        UserDefaults.standard.set(true, forKey: Self.onboardingKey)
+        isOnboarding = false
     }
 
     private func refresh() {
@@ -186,7 +248,10 @@ final class AppModel {
             }.value
             isCheckingPassword = false
             passwordError = problem
-            if problem == nil { isChangingPassword = false }
+            if problem == nil {
+                isChangingPassword = false
+                authorizedUntil = Date().addingTimeInterval(300)
+            }
             refresh()
         }
     }
@@ -202,7 +267,22 @@ final class AppModel {
 
     // MARK: - Fingers
 
+    /// The sheet asks who you are if needed, then goes on with the finger.
+    var isSheetShown: Bool {
+        get { isAuthorizing || isEnrolling }
+        set { if !newValue { sheetDidClose() } }
+    }
+
+    func sheetDidClose() {
+        if isAuthorizing { endAuthorization() }
+        if isEnrolling { endEnrollment() }
+    }
+
     func beginEnrollment() {
+        authorized { [weak self] in self?.showEnrollment() }
+    }
+
+    private func showEnrollment() {
         let used = Set(fingers.map(\.name))
         fingerName = Self.fingerNames.first { !used.contains($0) } ?? Self.fingerNames[0]
         enrollment = .choosing
@@ -249,12 +329,122 @@ final class AppModel {
     }
 
     func delete(_ finger: Finger) {
+        authorized { [weak self] in self?.reallyDelete(finger) }
+    }
+
+    private func reallyDelete(_ finger: Finger) {
         testMessage = nil
+        setAction(nil, for: finger)
         Task {
             await Task.detached { FingerReader.shared.delete(finger) }.value
             refresh()
         }
     }
+
+    /// libfprint's other readers can't be listened to all day long.
+    var canUseActions: Bool { FingerReader.shared.listensContinuously }
+
+    func setAction(_ action: FingerAction?, for finger: Finger) {
+        guard Preferences.shared.fingerActions[finger.id] != action else { return }
+        Preferences.shared.fingerActions[finger.id] = action
+        actions.preferencesChanged()
+    }
+
+    // MARK: - Who is asking
+
+    var canAuthorizeWithFinger: Bool { !fingers.isEmpty && blockMessage == nil && !isReaderStuck }
+
+    /// Adding or deleting a finger takes an enrolled finger or the password: an unlocked Mac is not enough.
+    private func authorized(_ action: @escaping () -> Void) {
+        guard hasPassword || !fingers.isEmpty, Date() > authorizedUntil else {
+            action()
+            return
+        }
+        afterAuthorization = action
+        authorizationInput = ""
+        blockMessage = FingerprintPolicy.shared.blockMessage
+        authorizationMessage = canAuthorizeWithFinger
+            ? L("Pose un doigt déjà enregistré ou saisis ton mot de passe.", "Touch the reader with a finger you added, or type your password.")
+            : L("Saisis ton mot de passe pour continuer.", "Type your password to continue.")
+        isAuthorizing = true
+        if canAuthorizeWithFinger { waitForAuthorizedFinger() }
+    }
+
+    private func waitForAuthorizedFinger() {
+        lockScreen.setPaused(true)
+        Task {
+            while isAuthorizing, FingerprintPolicy.shared.blockReason == nil {
+                let result = await FingerReader.shared.verify(timeoutSeconds: 60) { [weak self] attempt in
+                    Task { @MainActor [weak self] in self?.authorizationRefused(attempt) }
+                }
+                guard isAuthorizing else { break }
+                if case .matched = result {
+                    FingerprintPolicy.shared.recordMatch()
+                    authorizationSucceeded()
+                    break
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            lockScreen.setPaused(false)
+        }
+    }
+
+    private func authorizationRefused(_ attempt: FingerResult) {
+        guard isAuthorizing else { return }
+        guard case .noMatch = attempt else {
+            authorizationMessage = L("Mal lu. Repose le doigt bien à plat.", "Not read clearly. Place your finger flat.")
+            return
+        }
+        FingerprintPolicy.shared.recordFailure()
+        blockMessage = FingerprintPolicy.shared.blockMessage
+        if blockMessage == nil {
+            authorizationMessage = L("Non reconnu. Réessaie.", "Not recognised. Try again.")
+        } else {
+            authorizationMessage = L("Trop d'essais. Saisis ton mot de passe.", "Too many tries. Type your password.")
+            FingerReader.shared.cancel()
+        }
+    }
+
+    func authorizeWithPassword() {
+        let input = authorizationInput
+        guard isAuthorizing, !input.isEmpty, !isCheckingAuthorization else { return }
+        authorizationInput = ""
+        isCheckingAuthorization = true
+        Task {
+            let isCorrect = await Task.detached {
+                // When macOS can't tell, it at least has to be the password that was saved.
+                PasswordVault.isCorrect(input) ?? ((try? PasswordVault.password()) == Data(input.utf8))
+            }.value
+            isCheckingAuthorization = false
+            guard isAuthorizing else { return }
+            if isCorrect {
+                FingerprintPolicy.shared.recordPassword()
+                blockMessage = FingerprintPolicy.shared.blockMessage
+                authorizationSucceeded()
+                FingerReader.shared.cancel()
+            } else {
+                authorizationMessage = L("Ce n'est pas le mot de passe de ton Mac.", "This is not your Mac password.")
+            }
+        }
+    }
+
+    private func authorizationSucceeded() {
+        authorizedUntil = Date().addingTimeInterval(60)
+        let action = afterAuthorization
+        afterAuthorization = nil
+        // First, so that the same sheet goes on.
+        action?()
+        isAuthorizing = false
+    }
+
+    func endAuthorization() {
+        afterAuthorization = nil
+        authorizationInput = ""
+        isAuthorizing = false
+        FingerReader.shared.cancel()
+    }
+
+    // MARK: - Test
 
     func test() {
         guard !isTesting else {

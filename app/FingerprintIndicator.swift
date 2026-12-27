@@ -31,6 +31,8 @@ final class FingerprintIndicatorModel {
     var phase: Phase = .waiting
     var style = Style.prompt
     var shakeOffset: CGFloat = 0
+    /// The print draws itself when it appears.
+    var isDrawn = false
 }
 
 @MainActor
@@ -85,6 +87,12 @@ final class FingerprintIndicator {
         if !isSame {
             cancelTransientEffects()
             place = newPlace
+            model.isDrawn = false
+            Task { [model] in
+                // Once the empty print is on the screen.
+                try? await Task.sleep(for: .milliseconds(60))
+                model.isDrawn = true
+            }
             model.phase = .waiting
             switch newPlace {
             case .lockScreen: model.style = .lockScreen
@@ -116,12 +124,14 @@ final class FingerprintIndicator {
         model.phase = phase
 
         switch phase {
+        case .matched:
+            if Preferences.shared.playsSound { NSSound(named: "Pop")?.play() }
         case .wrongFinger:
             shake()
             returnToWaiting(after: .milliseconds(1600))
         case .unclear:
             returnToWaiting(after: .milliseconds(1600))
-        case .waiting, .matched, .passwordRequired, .readerStuck:
+        case .waiting, .passwordRequired, .readerStuck:
             break
         }
     }
@@ -130,7 +140,7 @@ final class FingerprintIndicator {
     func finish() {
         guard place != nil, hideTask == nil else { return }
         hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(550))
+            try? await Task.sleep(for: .milliseconds(750))
             guard !Task.isCancelled else { return }
             self?.fadeOut()
         }
@@ -419,10 +429,11 @@ private struct FingerprintIndicatorView: View {
     private func glyph(size: CGFloat, color: Color, trackColor: Color) -> some View {
         FingerprintGlyphView(
             size: size,
-            progress: model.phase == .passwordRequired || model.phase == .readerStuck ? 0 : 1,
+            progress: !model.isDrawn || model.phase == .passwordRequired || model.phase == .readerStuck ? 0 : 1,
             showsCheckmark: model.phase == .matched,
             color: color,
-            trackColor: trackColor
+            trackColor: trackColor,
+            fillDuration: 0.55
         )
     }
 

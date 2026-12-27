@@ -53,7 +53,9 @@ final class PasswordTyper {
                 }
                 var bytes = try PasswordVault.password()
                 defer { bytes.resetBytes(in: 0..<bytes.count) }
+                let start = ContinuousClock.now
                 try KeystrokeInjector.typeAndReturn(bytes, promptPID: prompt, canContinue: canContinue)
+                EventLog.write("password typed in \((ContinuousClock.now - start) / .milliseconds(1)) ms")
             }.value
             return true
         } catch {

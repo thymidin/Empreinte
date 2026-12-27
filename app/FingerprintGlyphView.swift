@@ -2,7 +2,7 @@
 //  FingerprintGlyphView.swift
 //  Empreinte
 //
-//  SwiftUI drawing of `FingerprintGlyph`: a dim print filled from its core outwards, or a check mark once matched.
+//  SwiftUI drawing of `FingerprintGlyph`: a dim print filled from its core outwards, or a check mark in a ring once matched.
 //
 
 import SwiftUI
@@ -32,6 +32,7 @@ struct FingerprintGlyphView: View {
     var showsCheckmark = false
     var color: Color = FingerprintGlyphView.ridgeColor
     var trackColor: Color = Color.gray.opacity(0.35)
+    var fillDuration = 0.3
 
     var body: some View {
         let fill = FingerprintGlyph.fill(for: progress)
@@ -51,14 +52,24 @@ struct FingerprintGlyphView: View {
             .opacity(showsCheckmark ? 0 : 1)
             .scaleEffect(showsCheckmark ? 0.85 : 1)
 
+            Circle()
+                .trim(from: 0, to: showsCheckmark ? 1 : 0)
+                .stroke(color, style: StrokeStyle(lineWidth: size * 0.055, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .padding(size * 0.03)
+                .opacity(showsCheckmark ? 1 : 0)
+                .animation(.easeOut(duration: 0.4), value: showsCheckmark)
+
             UnitPolyline(points: FingerprintGlyph.checkmark)
                 .trim(from: 0, to: showsCheckmark ? 1 : 0)
                 .stroke(color, style: StrokeStyle(lineWidth: size * 0.085, lineCap: .round, lineJoin: .round))
                 .opacity(showsCheckmark ? 1 : 0)
+                .scaleEffect(showsCheckmark ? 0.78 : 0.4)
+                .animation(.spring(response: 0.38, dampingFraction: 0.55).delay(showsCheckmark ? 0.12 : 0), value: showsCheckmark)
         }
         .frame(width: size, height: size)
-        .animation(.easeOut(duration: 0.3), value: progress)
-        .animation(.easeOut(duration: 0.28), value: showsCheckmark)
+        .animation(.easeOut(duration: fillDuration), value: progress)
+        .animation(.easeOut(duration: 0.2), value: showsCheckmark)
         .accessibilityHidden(true)
     }
 }

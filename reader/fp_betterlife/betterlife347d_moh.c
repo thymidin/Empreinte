@@ -65,6 +65,8 @@
 /* A touch that fewer samples than this recognise shows a part of the finger that
  * is not well known yet: it is added to the finger, as Touch ID does. */
 #define BTL_WELL_KNOWN      3
+/* Time given to a finger to settle before its image is read, for half of the touches. */
+#define BTL_SETTLE_MS       60
 /* Samples added that way. The oldest one makes room, never an enrolled one. */
 #define BTL_LEARNED         12
 /* 2: features of the evened-out, enlarged image. */
@@ -112,6 +114,7 @@ struct _FpiDeviceBetterlife347d
   gint          silent;         /* consecutive waits without any frame */
 
   gint64        image_us;       /* when the last image arrived */
+  int             settle_ms;
   gboolean      bounce;         /* this touch followed it at once */
   gboolean      bounce_ignored;
   guint8        img[BTL_IMG_SIZE];
@@ -645,9 +648,9 @@ btl_handle_image (FpiDeviceBetterlife347d *self, FpiSsm *ssm)
     btl_learn (match, sample);
   /* For the log of the app: numbers only, nothing about the finger itself. */
   g_object_set_data_full (G_OBJECT (dev), "empreinte-touch",
-                          g_strdup_printf ("\"points\":%d,\"places\":%d,\"turn\":%d",
+                          g_strdup_printf ("\"points\":%d,\"places\":%d,\"turn\":%d,\"wait\":%d",
                                            sample ? (int) (g_bytes_get_size (sample) / SIGFM_LITE_FEATURE_LEN) : 0,
-                                           overlap, turn), g_free);
+                                           overlap, turn, self->settle_ms), g_free);
   if (sample)
     fpi_device_identify_report (dev, match, NULL, NULL);
   else
@@ -697,7 +700,10 @@ btl_on_frame (FpiDeviceBetterlife347d *self, FpiSsm *ssm,
         return FRAME_IGNORE;
       self->bounce = self->image_us > 0 &&
                      g_get_monotonic_time () - self->image_us < BTL_BOUNCE_US;
-      fpi_ssm_jump_to_state (ssm, CAP_IMG_SEND);
+      /* Is a finger that has had time to settle read better? Half of the touches wait,
+       * and the log of the app tells them apart. */
+      self->settle_ms = action == FPI_DEVICE_ACTION_ENROLL || g_random_boolean () ? 0 : BTL_SETTLE_MS;
+      fpi_ssm_jump_to_state_delayed (ssm, CAP_IMG_SEND, self->settle_ms);
       return FRAME_DONE;
 
     case CAP_IMG_READ:

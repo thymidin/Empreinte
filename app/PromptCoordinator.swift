@@ -15,7 +15,7 @@ final class PromptCoordinator {
 
     private var pollTask: Task<Void, Never>?
     private var lastLoggedLine = ""
-    private var isScanning = false
+    private(set) var isScanning = false
     /// Since the current password window appeared.
     private var wrongFingers = 0
     /// Owner of the focused password field, already refused: not checked again until another field gets the keyboard.

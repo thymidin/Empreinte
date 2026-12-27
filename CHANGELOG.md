@@ -2,6 +2,22 @@
 
 All notable changes to Empreinte. Each release's notes on GitHub are taken from this file.
 
+## [0.6.0] - 2026-12-27
+
+### Added
+- A guided first launch, one thing at a time.
+- Finger actions: while the Mac is unlocked, a finger can lock the screen, run a Shortcut or open an app. For the Betterlife reader only; off until you choose one.
+- Adding or deleting a finger takes a finger you already added, or your password. An unlocked Mac used to be enough.
+- The menu bar icon tells when Empreinte is paused or needs something, and its menu says what.
+- An optional sound when a finger is recognized.
+
+### Changed
+- Adding a finger shows where to place it, and the print fills in as you go.
+- A simpler window: your fingers and what they are for, the rest under Advanced.
+- The print draws itself when it appears, with a new animation when a finger is recognized.
+- The Mac unlocks a little sooner: Empreinte no longer waits until the reader is closed.
+- Betterlife reader: half of the touches are now read 60 ms later, and the log says which. This is to find out which way reads better.
+
 ## [0.5.1] - 2026-12-27
 
 ### Fixed

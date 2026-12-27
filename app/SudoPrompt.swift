@@ -15,9 +15,11 @@ final class SudoPrompt {
 
     /// Followed by the event. Same names as in pam_empreinte.c.
     private nonisolated static let prefix = "io.github.thymidin.empreinte.sudo.\(getuid())."
-    private static let events = ["waiting", "wrong", "unclear", "accepted", "ended"]
+    private static let events = ["opening", "waiting", "wrong", "unclear", "accepted", "ended"]
 
     private var hasStarted = false
+    /// Told when sudo needs the reader.
+    var onReaderNeeded: ((TimeInterval) -> Void)?
     private var silenceTask: Task<Void, Never>?
     /// The module may announce itself once more before it notices the button.
     private var dismissal = Date.distantPast
@@ -57,7 +59,10 @@ final class SudoPrompt {
     func received(_ name: String) {
         let indicator = FingerprintIndicator.shared
         switch name.dropFirst(Self.prefix.count) {
+        case "opening":
+            onReaderNeeded?(4)
         case "waiting":
+            onReaderNeeded?(3)
             // The lock screen and password windows come first.
             guard indicator.isEnabled, indicator.place == nil || indicator.place == .sudo,
                   !LockMonitor.isScreenActuallyLocked(), Date().timeIntervalSince(dismissal) > 1 else { return }

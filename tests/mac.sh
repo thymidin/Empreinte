@@ -97,9 +97,63 @@ for LANGUAGE in en fr; do
 done
 cat ~/Library/Logs/Empreinte/events.log
 (cd "$APP/Contents/Resources" && shasum -a 256 reader/fp_tool sudo/pam_empreinte.so)
-if [ "${PRINT_SCREENSHOTS:-}" = true ]; then
-    for image in "$SHOTS"/only-*.png; do echo "IMAGE $(basename "$image" .png) $(base64 -i "$image" | tr -d '\n')"; done
-fi
 [ "$(grep -c 'sudo: waiting' ~/Library/Logs/Empreinte/events.log)" -eq 2 ]; check $? "the app was told that sudo waits"
 [ "$(grep -c 'sudo: accepted' ~/Library/Logs/Empreinte/events.log)" -eq 2 ]; check $? "and that the finger was accepted"
+
+echo "== Screens"
+# A reader that answers: what every window looks like once it works.
+cat > "$APP/Contents/Resources/reader/fp_tool" <<'T'
+#!/bin/bash
+case "$1" in
+scan) echo '{"recommended":{"product":"Blestech Betterlife Fingerprint (347d:0304)"}}' ;;
+check) echo '{"event":"ready"}' ;;
+verify)
+    echo '{"event":"listening"}'; sleep "$(cat /tmp/empreinte-delay)"
+    echo '{"event":"touch","points":180,"places":21,"turn":4,"wait":60}'
+    echo '{"event":"match","id":"aaaa-1111","name":"Right index","driver":"betterlife347d"}' ;;
+enroll)
+    echo '{"event":"enroll_start","total":20}'
+    for i in $(seq 20); do sleep 0.7; echo "{\"event\":\"enroll_progress\",\"stage\":$i,\"total\":20}"; done ;;
+esac
+T
+codesign --force -s - --options runtime -i "$ID" -r="designated => identifier \"$ID\"" "$APP"
+sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access
+    (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags)
+    VALUES ('kTCCServiceAccessibility', '$ID', 0, 2, 3, 1, 'UNUSED', 0);"; check $? "Accessibility is allowed"
+printf test-password | "$APP/$PROGRAM" --forget-password; printf test-password | "$APP/$PROGRAM" --adopt-password
+screen() { # name, seconds, arguments
+    open "$APP" --args "${@:3}"; shot "screen-$1" "$2"; pkill -f "$APP/$PROGRAM"; sleep 1
+}
+defaults write "$ID" AppleLanguages "(en)"
+echo 1 > /tmp/empreinte-delay
+screen ready 6 -testScreen main
+screen advanced 6 -testScreen advanced
+screen enroll 11 -testScreen enroll
+screen enroll-late 17 -testScreen enroll
+echo 30 > /tmp/empreinte-delay
+screen authorize 6 -testScreen authorize
+defaults write "$ID" AppleLanguages "(fr)"
+mv "$FINGERS/$USER.json" "$WORK/"; defaults delete "$ID" hasBeenSetUp
+screen welcome 6
+mv "$WORK/$USER.json" "$FINGERS/"
+
+echo "== Finger actions"
+echo 3 > /tmp/empreinte-delay
+defaults write "$ID" fingerActions -data "$(printf '{"aaaa-1111":{"lockScreen":{}}}' | xxd -p | tr -d '\n')"
+open "$APP"; sleep 8
+[ -z "${PRINT_SCREENSHOTS:-}" ] || sample "$(pgrep -f "$APP/$PROGRAM" | head -1)" 5 -file "$WORK/sample.txt" >/dev/null 2>&1
+sed -n '/com.apple.main-thread/,/^    [0-9]* Thread/p' "$WORK/sample.txt" 2>/dev/null | cut -c1-170 | head -60
+sleep 4
+grep -q 'action: lock the screen' ~/Library/Logs/Empreinte/events.log; check $? "a finger locks the screen"
+grep -q 'lock screen: listening' ~/Library/Logs/Empreinte/events.log; check $? "and the lock screen then waits for a finger"
+shot lock-screen 1
+pkill -f "$APP/$PROGRAM"
+tail -25 ~/Library/Logs/Empreinte/events.log
+if [ "${PRINT_SCREENSHOTS:-}" = true ]; then
+    for image in "$SHOTS"/screen-*.png "$SHOTS"/lock-screen.png; do
+        sips -c 860 1200 "$image" --out "$WORK/one.png" >/dev/null
+        sips -s format jpeg -s formatOptions 70 "$WORK/one.png" --out "$WORK/one.jpg" >/dev/null
+        base64 -i "$WORK/one.jpg" | tr -d '\n' | fold -w 4000 | sed "s/^/IMAGE $(basename "$image" .png) /"; echo
+    done
+fi
 exit $FAILED

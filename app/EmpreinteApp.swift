@@ -33,10 +33,13 @@ enum EmpreinteApp {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private var model: AppModel?
     private var statusItem: NSStatusItem?
     private var window: NSWindow?
+    private var healthTask: Task<Void, Never>?
+    private var shownHealth: AppModel.Health?
+    private let statusLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let model = AppModel()
@@ -53,9 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 && FingerprintIndicator.shared.place == nil && !LockMonitor.isScreenActuallyLocked()
         }
         Updater.shared.start()
+        followHealth()
         let isComplete = model.hasAccessibility && model.hasPassword && !model.fingers.isEmpty
         // Changed fingers only reach sudo with an administrator's agreement: easy to miss in the menu bar.
         if !isComplete || OtherApps.isGlanceRunning || model.sudo == .otherFingers { showWindow() }
+        openTestScreen()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -72,12 +77,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func showWindow() {
         guard let model else { return }
         if window == nil {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: MainView(model: model)))
+            let controller = NSHostingController(rootView: RootView(model: model))
+            // The first launch and the settings have their own sizes.
+            controller.sizingOptions = .preferredContentSize
+            let window = NSWindow(contentViewController: controller)
             window.title = "Empreinte"
             window.styleMask = [.titled, .closable, .miniaturizable]
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.setContentSize(NSSize(width: 500, height: 680))
             window.center()
             self.window = window
         }
@@ -95,13 +102,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model?.windowDidClose()
     }
 
+    /// For the pictures taken by tests/mac.sh. Goes through the same questions as a click.
+    private func openTestScreen() {
+        guard let screen = UserDefaults.standard.string(forKey: "testScreen"), let model else { return }
+        showWindow()
+        if screen == "advanced" { model.showsAdvanced = true }
+        guard screen == "enroll" || screen == "authorize" else { return }
+        Task {
+            model.beginEnrollment()
+            for _ in 0..<40 where !model.isEnrolling { try? await Task.sleep(for: .milliseconds(200)) }
+            if model.isEnrolling { model.startReading() }
+        }
+    }
+
     // MARK: - Menus
+
+    private func followHealth() {
+        healthTask = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.showHealth()
+                try? await Task.sleep(for: .seconds(4), tolerance: .seconds(1))
+            }
+        }
+    }
+
+    private func showHealth() {
+        guard let model, let button = statusItem?.button else { return }
+        model.refreshHealth()
+        let health = model.health
+        statusLine.title = model.healthText
+        button.setAccessibilityLabel("Empreinte: \(model.healthText)")
+        button.toolTip = "Empreinte: \(model.healthText)"
+        guard health != shownHealth else { return }
+        shownHealth = health
+        button.image = Self.menuBarImage(needsAttention: health == .needsAttention)
+        button.appearsDisabled = health == .paused
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { showHealth() }
 
     private func makeStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = Self.menuBarImage()
+        item.button?.image = Self.menuBarImage(needsAttention: false)
         item.button?.setAccessibilityLabel("Empreinte")
         let menu = NSMenu()
+        menu.delegate = self
+        statusLine.isEnabled = false
+        menu.addItem(statusLine)
+        menu.addItem(.separator())
         let open = NSMenuItem(title: L("Réglages…", "Settings…"), action: #selector(showWindow), keyEquivalent: ",")
         open.target = self
         menu.addItem(open)
@@ -135,11 +183,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return main
     }
 
-    private static func menuBarImage() -> NSImage {
+    /// With a dot at the bottom right when something has to be done.
+    private static func menuBarImage(needsAttention: Bool) -> NSImage {
         let side: CGFloat = 18
         let strokes = FingerprintGlyph.strokes
         let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { rect in
-            NSColor.black.setStroke()
+            NSColor.black.set()
             for stroke in strokes {
                 let path = NSBezierPath()
                 for (index, point) in stroke.enumerated() {
@@ -150,6 +199,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 path.lineCapStyle = .round
                 path.lineJoinStyle = .round
                 path.stroke()
+            }
+            if needsAttention {
+                let dot = NSRect(x: rect.maxX - 7, y: rect.maxY - 7, width: 6, height: 6)
+                NSGraphicsContext.current?.compositingOperation = .clear
+                NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
+                NSBezierPath(ovalIn: dot).fill()
             }
             return true
         }

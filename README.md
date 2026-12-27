@@ -8,6 +8,10 @@ Unlock a Hackintosh with a USB fingerprint reader, Touch ID style. *Empreinte* i
 > **Beta.** So far it has been used on one computer, with one reader (`347d:0304`). It types your Mac password for you: read [Security](#security) first, and keep your password at hand.
 
 <p align="center">
+  <img src="docs/window.png" width="380" alt="Main window: the reader is ready, one finger, and what it is used for">
+  <img src="docs/enroll.png" width="320" alt="Adding a finger: a drawing shows where to place it">
+</p>
+<p align="center">
   <img src="docs/sudo.png" width="308" alt="Window asking for a finger to allow a sudo command">
 </p>
 
@@ -15,6 +19,7 @@ Unlock a Hackintosh with a USB fingerprint reader, Touch ID style. *Empreinte* i
 - **macOS password windows**: system settings, installers, passwords saved in browsers
 - **`sudo` in Terminal**, with its own window while it waits for your finger
 - Recognizes your finger at any angle, and learns it as you use it
+- Can lock the screen, run a Shortcut or open an app with a finger while the Mac is unlocked (Betterlife reader only)
 - An animated fingerprint shows when to touch, when a finger is refused and when it is recognized
 - Lives in the menu bar, in English and French
 - Updates itself from GitHub releases
@@ -38,7 +43,7 @@ If yours works, or does not, please [open an issue](../../issues/new/choose) wit
    ```bash
    xattr -dr com.apple.quarantine /Applications/Empreinte.app
    ```
-3. Open Empreinte and follow the steps in its window: Accessibility permission, Mac password, fingers. `sudo` is optional, on the last line.
+3. Open Empreinte and follow the steps: Accessibility permission, Mac password, finger. `sudo` is optional.
 
 When macOS asks for access to the keychain, choose **Always Allow**.
 
@@ -65,6 +70,7 @@ It builds the app on your Mac and puts it in Applications. If you have a free "A
 A USB reader does not have the hardware protection of Touch ID. Empreinte is a convenience, not an extra layer of security.
 
 - Your Mac password is stored in the keychain. The app reads it once when it opens and keeps it in memory while it runs. It types it only on the lock screen, or in a window that belongs to macOS itself.
+- Adding or deleting a finger takes a finger that you already added, or your password.
 - Your fingers stay on the Mac, as feature points rather than pictures. The app connects to the Internet only to look for updates on GitHub.
 - Updates are downloaded over HTTPS and compared with the SHA-256 checksum published next to them. They are not signed by Apple. Whoever controls this repository controls what is installed, which is why automatic updates are off by default.
 - The password is required after a restart, after 5 refused fingers, and when it has not been typed for 48 hours.

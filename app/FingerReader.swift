@@ -43,6 +43,7 @@ private nonisolated struct ToolResult: Sendable {
     var status: Int32
     var timedOut = false
     var comparedFinger = false
+    var finger: String?
     var error: String?
 }
 
@@ -55,6 +56,8 @@ nonisolated final class FingerReader: @unchecked Sendable {
 
     private let lock = NSLock()
     private var activeProcess: Process?
+    /// Has already recognised a finger, and is only putting things away.
+    private var finishingProcess: Process?
     private var cachedFingers: (date: Date, fingers: [Finger])?
     private var isStuckNow = false
 
@@ -156,6 +159,14 @@ nonisolated final class FingerReader: @unchecked Sendable {
         timeoutSeconds: Int,
         onAttempt: (@Sendable (FingerResult) -> Void)? = nil
     ) async -> FingerResult {
+        await identify(timeoutSeconds: timeoutSeconds, onAttempt: onAttempt).0
+    }
+
+    /// Also tells which finger it was.
+    func identify(
+        timeoutSeconds: Int,
+        onAttempt: (@Sendable (FingerResult) -> Void)?
+    ) async -> (FingerResult, String?) {
         let arguments = [
             "verify", "--user", NSUserName(), "--store", Self.storeURL.path,
             "--max-attempts", onAttempt == nil ? "1" : "10",
@@ -174,12 +185,12 @@ nonisolated final class FingerReader: @unchecked Sendable {
         }
         switch end.status {
         case 0:
-            return .matched
+            return (.matched, end.finger)
         case 1:
-            if onAttempt != nil || end.timedOut { return .timeout }
-            return end.comparedFinger ? .noMatch : .badRead
+            if onAttempt != nil || end.timedOut { return (.timeout, nil) }
+            return (end.comparedFinger ? .noMatch : .badRead, nil)
         default:
-            return .unavailable(end.error ?? L("Lecteur indisponible.", "Reader unavailable."))
+            return (.unavailable(end.error ?? L("Lecteur indisponible.", "Reader unavailable.")), nil)
         }
     }
 
@@ -214,7 +225,7 @@ nonisolated final class FingerReader: @unchecked Sendable {
     /// Frees the reader. The interrupted call returns within a moment.
     func cancel() {
         lock.lock()
-        let process = activeProcess
+        let process = activeProcess === finishingProcess ? nil : activeProcess
         lock.unlock()
         if let process, process.isRunning { process.terminate() }
     }
@@ -234,9 +245,10 @@ nonisolated final class FingerReader: @unchecked Sendable {
                 lock.lock()
                 let previous = activeProcess
                 activeProcess = process
+                let isFinishing = previous != nil && previous === finishingProcess
                 lock.unlock()
                 if let previous, previous.isRunning {
-                    previous.terminate()
+                    if !isFinishing { previous.terminate() }
                     previous.waitUntilExit()
                 }
 
@@ -251,6 +263,7 @@ nonisolated final class FingerReader: @unchecked Sendable {
                 }
 
                 var end = ToolResult(status: 2)
+                var hasAnswered = false
                 var pending = Data()
                 while true {
                     let chunk = output.fileHandleForReading.availableData
@@ -263,9 +276,18 @@ nonisolated final class FingerReader: @unchecked Sendable {
                         switch event["event"] as? String {
                         case "no_match": end.timedOut = event["timedOut"] as? Bool ?? false
                         case "no_match_scan": end.comparedFinger = true
+                        case "match":
+                            // The answer does not have to wait until the reader is closed.
+                            lock.lock()
+                            finishingProcess = process
+                            lock.unlock()
+                            hasAnswered = true
+                            continuation.resume(returning: ToolResult(
+                                status: 0, comparedFinger: true, finger: event["id"] as? String))
                         case "touch":
                             let (points, places, turn) = (event["points"] ?? 0, event["places"] ?? 0, event["turn"] ?? 0)
-                            EventLog.write("touch: \(points) points, \(places) in place, turned by \(turn)°")
+                            EventLog.write("touch: \(points) points, \(places) in place, turned by \(turn)°, "
+                                + "read after \(event["wait"] ?? 0) ms")
                         case "error": end.error = event["message"] as? String
                         default: break
                         }
@@ -277,8 +299,9 @@ nonisolated final class FingerReader: @unchecked Sendable {
                 end.status = process.terminationStatus
                 lock.lock()
                 if activeProcess === process { activeProcess = nil }
+                if finishingProcess === process { finishingProcess = nil }
                 lock.unlock()
-                continuation.resume(returning: end)
+                if !hasAnswered { continuation.resume(returning: end) }
             }
         }
     }

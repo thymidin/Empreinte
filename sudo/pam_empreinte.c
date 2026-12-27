@@ -292,6 +292,8 @@ run_tool (const char *user, uid_t uid, const char *store, int seconds)
   pid_t pid;
 
   snprintf (timeout, sizeof timeout, "%d", seconds);
+  /* The app may be listening to the reader for its own actions: it leaves it now. */
+  tell (uid, "opening");
   if (pipe (report) != 0)
     return -1;
   pid = fork ();

@@ -151,6 +151,8 @@ final class LockScreenCoordinator {
         var scans = 0
         var readerErrors = 0
         var failedUnlocks = 0
+        let sinceLock = Date().timeIntervalSince(FingerActions.lastLock)
+        if sinceLock < 2 { try? await Task.sleep(for: .seconds(2 - sinceLock)) }
         EventLog.write("lock screen: listening")
 
         while isCurrent(current) {
@@ -251,10 +253,10 @@ final class LockScreenCoordinator {
                 guard isCurrent(current) else { return !LockMonitor.isScreenActuallyLocked() }
             }
             guard await PasswordTyper.shared.typeIntoLockScreen() else { break }
-            for _ in 0..<20 {
+            for _ in 0..<50 {
                 if !LockMonitor.isScreenActuallyLocked() { return true }
                 // Not cancellable on purpose: the unlock itself cancels the listening task.
-                await Task.detached { try? await Task.sleep(for: .milliseconds(100)) }.value
+                await Task.detached { try? await Task.sleep(for: .milliseconds(40)) }.value
             }
         }
         return !LockMonitor.isScreenActuallyLocked()

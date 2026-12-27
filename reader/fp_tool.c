@@ -175,12 +175,16 @@ static void emit_error(int json_mode, const char *msg) {
     }
 }
 
+static int is_not_responding(const GError *err) {
+    return g_error_matches(err, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO) ||
+           g_error_matches(err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_TIMED_OUT);
+}
+
 /* The app explains what to do when the reader has to be restarted. */
 static void emit_device_error(int json_mode, FpDevice *dev, const char *what, const GError *err) {
     char msg[256];
     snprintf(msg, sizeof(msg), "%s %s: %s", what, fp_device_get_name(dev), err ? err->message : "unknown error");
-    if (json_mode && err && (g_error_matches(err, FP_DEVICE_ERROR, FP_DEVICE_ERROR_PROTO) ||
-                             g_error_matches(err, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_TIMED_OUT))) {
+    if (json_mode && is_not_responding(err)) {
         printf("{\"event\":\"error\",\"code\":\"not_responding\",\"message\":");
         print_json_escaped(msg);
         printf("}\n");
@@ -1451,7 +1455,14 @@ static int cmd_verify(const char *username, const char *store_path, int root_onl
     watchdog_start(&wd, cancel, timeout_sec > 0 ? timeout_sec : 18);
 
     GError *gerr = NULL;
-    if (!fp_device_open_sync(target_dev, cancel, &gerr)) {
+    gboolean opened = fp_device_open_sync(target_dev, cancel, &gerr);
+    /* For sudo: the app, which was listening to the reader, needs a moment to leave it. */
+    for (int i = 0; root_only && !opened && i < 8 && !g_cancellable_is_cancelled(cancel) && !is_not_responding(gerr); i++) {
+        g_clear_error(&gerr);
+        g_usleep(150000);
+        opened = fp_device_open_sync(target_dev, cancel, &gerr);
+    }
+    if (!opened) {
         emit_device_error(json_mode, target_dev, "Failed opening", gerr);
         if (gerr) g_error_free(gerr);
         watchdog_stop(&wd);

@@ -25,6 +25,11 @@ final class Preferences {
     var unlocksScreen: Bool { didSet { defaults.set(unlocksScreen, forKey: "unlocksScreen") } }
     var answersPrompts: Bool { didSet { defaults.set(answersPrompts, forKey: "answersPrompts") } }
     var showsIndicator: Bool { didSet { defaults.set(showsIndicator, forKey: "showsIndicator") } }
+    var playsSound: Bool { didSet { defaults.set(playsSound, forKey: "playsSound") } }
+    /// By finger. Fingers without an action are not in it.
+    var fingerActions: [String: FingerAction] {
+        didSet { defaults.set(try? JSONEncoder().encode(fingerActions), forKey: "fingerActions") }
+    }
     var updateMode: UpdateMode { didSet { defaults.set(updateMode.rawValue, forKey: "updateMode") } }
 
     private init() {
@@ -32,6 +37,9 @@ final class Preferences {
         unlocksScreen = value("unlocksScreen")
         answersPrompts = value("answersPrompts")
         showsIndicator = value("showsIndicator")
+        playsSound = UserDefaults.standard.bool(forKey: "playsSound")
+        fingerActions = UserDefaults.standard.data(forKey: "fingerActions")
+            .flatMap { try? JSONDecoder().decode([String: FingerAction].self, from: $0) } ?? [:]
         // Up to 0.4.0 updates were automatic unless changed: that stays so where the app was already used. Written down at
         // once, because a new installation looks like an old one from the second launch on.
         let wasUsedBefore = UserDefaults.standard.string(forKey: Updater.lastVersionKey) != nil
