@@ -2,6 +2,11 @@
 
 All notable changes to Empreinte. Each release's notes on GitHub are taken from this file.
 
+## [0.5.1] - 2026-12-27
+
+### Fixed
+- Readers that store fingers themselves, next to those of Windows Hello, can no longer be emptied. The Goodix driver could do it by itself when it failed to read the list of fingers; Empreinte now reports the error instead. No case of it was reported.
+
 ## [0.5.0] - 2026-12-25
 
 First version announced as a beta.

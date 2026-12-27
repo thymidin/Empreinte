@@ -2,6 +2,7 @@
 # Builds Empreinte.app and zips it for a release, in build/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 reader/protect_library.py --check
 bash build.sh build
 APP=build/Empreinte.app
 

@@ -69,6 +69,7 @@ A USB reader does not have the hardware protection of Touch ID. Empreinte is a c
 - Updates are downloaded over HTTPS and compared with the SHA-256 checksum published next to them. They are not signed by Apple. Whoever controls this repository controls what is installed, which is why automatic updates are off by default.
 - The password is required after a restart, after 5 refused fingers, and when it has not been typed for 48 hours.
 - `sudo` only uses its own copies of the reader tool and of your fingers, which belong to root. The window it opens can show what happens, but cannot approve anything.
+- Some readers store the fingers themselves, next to those of Windows Hello. Empreinte only ever deletes the ones it enrolled: the commands that empty a reader are cut out of its drivers (`reader/protect_library.py`).
 - Without a paid Apple certificate, macOS recognizes the app by its identifier only. A malicious program already running on your Mac could use the same identifier to inherit its Accessibility permission.
 
 ## Uninstall
