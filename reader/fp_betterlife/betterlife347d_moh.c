@@ -21,6 +21,7 @@
 
 #define FP_COMPONENT "betterlife347d"
 
+#include "glance_fp_ext.h"
 #include "drivers_api.h"
 #include "betterlife347d-proto.h"
 #include "sigfm_lite.h"
@@ -57,7 +58,7 @@
 #define BTL_STAGES          20
 #define BTL_MIN_FEATURES    25
 #define BTL_MIN_ENROLL      50
-/* Keeps a finger of BTL_STAGES samples below fp_tool's 1 MiB limit. */
+/* Keeps a finger of BTL_STAGES + BTL_LEARNED samples below fp_tool's 2 MiB limit. */
 #define BTL_MAX_FEATURES    280
 /* Places that must coincide with one enrolled sample. On crops of public sample
  * prints, other fingers reach 6 and 9 touches out of 10 of the right one 10 or more. */
@@ -65,10 +66,11 @@
 /* A touch that fewer samples than this recognise shows a part of the finger that
  * is not well known yet: it is added to the finger, as Touch ID does. */
 #define BTL_WELL_KNOWN      3
-/* Time given to a finger to settle before its image is read, for half of the touches. */
+/* Time given to a finger to settle before its image is read. Measured over a day of real
+ * touches, half of them with it: about 200 features instead of 140. */
 #define BTL_SETTLE_MS       60
 /* Samples added that way. The oldest one makes room, never an enrolled one. */
-#define BTL_LEARNED         12
+#define BTL_LEARNED         18
 /* 2: features of the evened-out, enlarged image. */
 #define BTL_PRINT_VERSION   2
 
@@ -114,7 +116,7 @@ struct _FpiDeviceBetterlife347d
   gint          silent;         /* consecutive waits without any frame */
 
   gint64        image_us;       /* when the last image arrived */
-  int             settle_ms;
+  guint         stages;         /* touches asked for by this enrollment */
   gboolean      bounce;         /* this touch followed it at once */
   gboolean      bounce_ignored;
   guint8        img[BTL_IMG_SIZE];
@@ -531,7 +533,7 @@ btl_get_samples (FpPrint *print)
 
 /* How many samples of the finger recognise this touch, BTL_WELL_KNOWN at most. */
 static int
-btl_count_matches (FpPrint *print, GBytes *scan, int *overlap, int *turn)
+btl_count_matches (FpPrint *print, GBytes *scan, int *overlap, int *turn, int *closest)
 {
   g_autoptr(GVariant) samples = btl_get_samples (print);
   gsize scan_len;
@@ -551,6 +553,7 @@ btl_count_matches (FpPrint *print, GBytes *scan, int *overlap, int *turn)
         {
           *overlap = places;
           *turn = angle;
+          *closest = (int) i + 1;
         }
       if (places >= BTL_MIN_OVERLAP)
         matches++;
@@ -578,6 +581,25 @@ btl_learn (FpPrint *print, GBytes *scan)
   g_ptr_array_add (samples, g_bytes_new_from_bytes (scan, 0, MIN (g_bytes_get_size (scan),
                                                                   BTL_MAX_FEATURES * SIGFM_LITE_FEATURE_LEN)));
   btl_set_samples (print, samples);
+}
+
+/* Adds the touches of a short enrollment to a finger that is already known. */
+gboolean
+glance_fp_add_touches (FpPrint *known, FpPrint *touches)
+{
+  g_autoptr(GVariant) old = btl_get_samples (known);
+  g_autoptr(GVariant) added = btl_get_samples (touches);
+
+  if (!old || !added)
+    return FALSE;
+  for (gsize i = 0; i < g_variant_n_children (added); i++)
+    {
+      g_autoptr(GVariant) child = g_variant_get_child_value (added, i);
+      g_autoptr(GBytes) sample = g_variant_get_data_as_bytes (child);
+
+      btl_learn (known, sample);
+    }
+  return TRUE;
 }
 
 /* ---- capture ------------------------------------------------------------------- */
@@ -609,7 +631,7 @@ btl_handle_image (FpiDeviceBetterlife347d *self, FpiSsm *ssm)
                              btl_extract (self, BTL_MIN_FEATURES, SIGFM_LITE_MAX_FEATURES);
   GPtrArray *gallery = NULL;
   FpPrint *match = NULL;
-  int matches = 0, overlap = 0, turn = 0;
+  int matches = 0, overlap = 0, turn = 0, finger = 0, closest = 0;
 
   self->image_us = g_get_monotonic_time ();
 
@@ -627,7 +649,7 @@ btl_handle_image (FpiDeviceBetterlife347d *self, FpiSsm *ssm)
           return;
         }
       fpi_device_enroll_progress (dev, self->samples->len, NULL, NULL);
-      if (self->samples->len >= BTL_STAGES)
+      if (self->samples->len >= self->stages)
         fpi_ssm_mark_completed (ssm);
       else
         fpi_ssm_jump_to_state (ssm, CAP_WAIT_SEND);
@@ -637,7 +659,11 @@ btl_handle_image (FpiDeviceBetterlife347d *self, FpiSsm *ssm)
   fpi_device_get_identify_data (dev, &gallery);
   for (guint i = 0; sample && i < gallery->len && !match; i++)
     {
-      matches = btl_count_matches (g_ptr_array_index (gallery, i), sample, &overlap, &turn);
+      int before = overlap;
+
+      matches = btl_count_matches (g_ptr_array_index (gallery, i), sample, &overlap, &turn, &closest);
+      if (overlap > before)
+        finger = (int) i + 1;
       if (matches > 0)
         match = g_ptr_array_index (gallery, i);
     }
@@ -648,9 +674,9 @@ btl_handle_image (FpiDeviceBetterlife347d *self, FpiSsm *ssm)
     btl_learn (match, sample);
   /* For the log of the app: numbers only, nothing about the finger itself. */
   g_object_set_data_full (G_OBJECT (dev), "empreinte-touch",
-                          g_strdup_printf ("\"points\":%d,\"places\":%d,\"turn\":%d,\"wait\":%d",
+                          g_strdup_printf ("\"points\":%d,\"places\":%d,\"turn\":%d,\"finger\":%d,\"sample\":%d",
                                            sample ? (int) (g_bytes_get_size (sample) / SIGFM_LITE_FEATURE_LEN) : 0,
-                                           overlap, turn, self->settle_ms), g_free);
+                                           overlap, turn, finger, closest), g_free);
   if (sample)
     fpi_device_identify_report (dev, match, NULL, NULL);
   else
@@ -700,10 +726,7 @@ btl_on_frame (FpiDeviceBetterlife347d *self, FpiSsm *ssm,
         return FRAME_IGNORE;
       self->bounce = self->image_us > 0 &&
                      g_get_monotonic_time () - self->image_us < BTL_BOUNCE_US;
-      /* Is a finger that has had time to settle read better? Half of the touches wait,
-       * and the log of the app tells them apart. */
-      self->settle_ms = action == FPI_DEVICE_ACTION_ENROLL || g_random_boolean () ? 0 : BTL_SETTLE_MS;
-      fpi_ssm_jump_to_state_delayed (ssm, CAP_IMG_SEND, self->settle_ms);
+      fpi_ssm_jump_to_state_delayed (ssm, CAP_IMG_SEND, BTL_SETTLE_MS);
       return FRAME_DONE;
 
     case CAP_IMG_READ:
@@ -796,6 +819,9 @@ btl_dev_enroll (FpDevice *dev)
 
   self->silent = 0;
   self->samples = g_ptr_array_new_with_free_func ((GDestroyNotify) g_bytes_unref);
+  self->stages = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (dev), "empreinte-stages"));
+  if (self->stages == 0)
+    self->stages = BTL_STAGES;
   fpi_ssm_start (fpi_ssm_new (dev, btl_capture_ssm, CAP_NUM_STATES), btl_enroll_done);
 }
 

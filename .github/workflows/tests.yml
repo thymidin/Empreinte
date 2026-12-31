@@ -12,16 +12,27 @@ on:
         description: Write the pictures of the windows in the log
         type: boolean
         default: false
+      runner:
+        description: Kind of Mac
+        default: macos-26-intel
 
 permissions:
   contents: read
 
 jobs:
   tests:
-    runs-on: macos-26-intel
+    # Intel like the app. The others build and run it too, for when GitHub has no Intel Mac left.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+
+      # The macOS 15 machines use an older Xcode unless told otherwise.
+      - name: Use Xcode 26 or later
+        run: |
+          case "$(xcrun --show-sdk-version)" in
+            1*) echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV" ;;
+          esac
 
       - name: Build
         run: bash build.sh build

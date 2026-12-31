@@ -17,6 +17,8 @@ nonisolated enum FingerResult: Sendable {
 }
 
 nonisolated enum EnrollEvent: Sendable {
+    /// Some readers need the finger to slide over them instead of resting on them.
+    case started(touches: Int, slides: Bool)
     case step(Int, of: Int)
     case retry
 }
@@ -135,19 +137,25 @@ nonisolated final class FingerReader: @unchecked Sendable {
 
     /// What the reader tool finds, for a bug report.
     func scanReport() -> String {
-        runToEnd(["scan"]).map { String(decoding: $0, as: UTF8.self) } ?? "The reader tool did not run."
+        runToEnd(["scan"], withErrors: true).map { String(decoding: $0, as: UTF8.self) } ?? "The reader tool did not run."
     }
 
-    private func runToEnd(_ arguments: [String]) -> Data? {
+    /// `withErrors` adds what the tool says when it goes wrong.
+    private func runToEnd(_ arguments: [String], withErrors: Bool = false) -> Data? {
         let process = Process()
         process.executableURL = Self.tool
         process.arguments = arguments
         let output = Pipe()
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = withErrors ? output : FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
+        var data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        if process.terminationReason == .uncaughtSignal {
+            let problem = "reader tool: \(arguments[0]) crashed (signal \(process.terminationStatus))"
+            EventLog.write(problem)
+            if withErrors { data += Data("\(problem)\n".utf8) }
+        }
         return data
     }
 
@@ -195,7 +203,8 @@ nonisolated final class FingerReader: @unchecked Sendable {
     }
 
     /// Returns nil on success, else the reason.
-    func enroll(name: String, onEvent: @escaping @Sendable (EnrollEvent) -> Void) async -> String? {
+    /// With `improving`, adds a few touches to that finger, which then gets a new id.
+    func enroll(name: String, improving: Finger? = nil, onEvent: @escaping @Sendable (EnrollEvent) -> Void) async -> String? {
         cancel()
         let folder = Self.storeURL.deletingLastPathComponent()
         for directory in [folder.deletingLastPathComponent(), folder] {
@@ -203,13 +212,15 @@ nonisolated final class FingerReader: @unchecked Sendable {
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         }
-        let arguments = [
+        var arguments = [
             "enroll", "--user", NSUserName(), "--store", Self.storeURL.path, "--name", name, "--timeout", "180", "--json",
         ]
+        if let improving { arguments += ["--id", improving.id] }
         let end = await stream(arguments) { event in
             switch event["event"] as? String {
             case "enroll_start":
-                onEvent(.step(0, of: event["total"] as? Int ?? 0))
+                onEvent(.started(touches: event["total"] as? Int ?? 0, slides: event["scanType"] as? String == "swipe"))
+                EventLog.write("adding a finger: \(event["driver"] ?? "?")")
             case "enroll_progress":
                 onEvent(.step(event["stage"] as? Int ?? 0, of: event["total"] as? Int ?? 0))
             case "retry":
@@ -219,6 +230,7 @@ nonisolated final class FingerReader: @unchecked Sendable {
             }
         }
         if end.status == 0 { return nil }
+        EventLog.write("adding a finger: \(end.error ?? "stopped (\(end.status))")")
         return end.error ?? L("Enregistrement interrompu.", "Enrollment stopped.")
     }
 
@@ -287,7 +299,7 @@ nonisolated final class FingerReader: @unchecked Sendable {
                         case "touch":
                             let (points, places, turn) = (event["points"] ?? 0, event["places"] ?? 0, event["turn"] ?? 0)
                             EventLog.write("touch: \(points) points, \(places) in place, turned by \(turn)°, "
-                                + "read after \(event["wait"] ?? 0) ms")
+                                + "closest: finger \(event["finger"] ?? 0), touch \(event["sample"] ?? 0)")
                         case "error": end.error = event["message"] as? String
                         default: break
                         }
@@ -297,6 +309,11 @@ nonisolated final class FingerReader: @unchecked Sendable {
                 }
                 process.waitUntilExit()
                 end.status = process.terminationStatus
+                // The app itself stops it with SIGTERM.
+                if process.terminationReason == .uncaughtSignal, end.status != SIGTERM {
+                    EventLog.write("reader tool: \(arguments[0]) crashed (signal \(end.status))")
+                    end.status = 2
+                }
                 lock.lock()
                 if activeProcess === process { activeProcess = nil }
                 if finishingProcess === process { finishingProcess = nil }

@@ -2,8 +2,8 @@
  * Out-of-tree libfprint drivers linked into fp_tool.
  *
  * libfprint has no plugin interface, but libfprint-2.2.dylib exports its driver
- * API. Drivers that upstream does not ship can thus live here, and the bundled
- * dylib stays an unmodified upstream build.
+ * API. Drivers that upstream does not ship can thus live here. The few changes
+ * made to the bundled dylib are in protect_library.py.
  *
  * Copyright (C) 2026 Hackintosh-Windows-Hello-Support contributors
  * SPDX-License-Identifier: LGPL-2.1-or-later
@@ -56,22 +56,11 @@ already_supported (GPtrArray *devs, GUsbDevice *usb)
 static FpDevice *
 create_device (GUsbDevice *usb, GType type, const FpIdEntry *id, gboolean needs_probe)
 {
-  g_autoptr(GUsbDevice) parent = NULL;
   InitData data = { FALSE, NULL };
 
-  /* Without a probe vfunc, asynchronous initialisation only changes the Linux
-   * sysfs wakeup setting. libfprint 1.94.100 aborts there when the reader has no
-   * parent hub (it truncates an empty string), so skip it. */
+  /* Without a probe vfunc there is nothing to wait for. */
   if (!needs_probe)
     return g_object_new (type, "fpi-usb-device", usb, "fpi-driver-data", id->driver_data, NULL);
-
-  parent = g_usb_device_get_parent (usb);
-  if (!parent)
-    {
-      g_message ("Reader %04x:%04x has no parent hub, libfprint cannot probe it",
-                 id->vid, id->pid);
-      return NULL;
-    }
 
   g_async_initable_new_async (type, G_PRIORITY_DEFAULT, NULL, init_done_cb, &data,
                               "fpi-usb-device", usb,

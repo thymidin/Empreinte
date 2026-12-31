@@ -145,7 +145,7 @@ struct EnrollView: View {
             HStack(spacing: 34) {
                 ZonedGlyph(size: 132, step: model.enrollment == .choosing ? 0 : model.enrollStep, total: model.enrollTotal,
                            isDone: model.enrollment == .done)
-                if isReading {
+                if isReading, !model.enrollSlides {
                     FingerGuide(zone: .asked(step: model.enrollStep, total: model.enrollTotal), size: 132)
                         .transition(.opacity)
                 }
@@ -166,7 +166,7 @@ struct EnrollView: View {
             }
             .frame(height: 58, alignment: .top)
 
-            if model.enrollment == .choosing {
+            if model.enrollment == .choosing, model.improving == nil {
                 Picker(L("Doigt", "Finger"), selection: $model.fingerName) {
                     ForEach(AppModel.fingerNames, id: \.self) { Text($0).tag($0) }
                 }
@@ -194,18 +194,27 @@ struct EnrollView: View {
 
     private var title: String {
         switch model.enrollment {
+        case .choosing where model.improving != nil: return model.fingerName
         case .choosing: return L("Ajouter un doigt", "Add a finger")
         case .reading: return model.fingerName
         case .failed: return L("Enregistrement interrompu", "Enrollment stopped")
-        case .done: return L("Doigt enregistré", "Finger added")
+        case .done: return model.improving == nil ? L("Doigt enregistré", "Finger added") : L("Doigt amélioré", "Finger improved")
         }
     }
 
     private var message: String {
         switch model.enrollment {
+        case .choosing where model.improving != nil:
+            return L("Dix touchers de plus, avec ta peau telle qu'elle est aujourd'hui. Ce que l'app connaît déjà est gardé.",
+                     "Ten more touches, with your skin as it is today. What the app already knows is kept.")
         case .choosing:
-            return L("Tu poseras ce doigt une vingtaine de fois. Suis le dessin : il montre où le placer.",
-                     "You will touch the reader about twenty times. Follow the drawing: it shows where to place your finger.")
+            return L("Tu présenteras ce doigt plusieurs fois. Suis les indications : elles disent comment le placer.",
+                     "You will use this finger several times. Follow the directions: they say how to place it.")
+        case .reading where model.enrollSlides:
+            return model.enrollWasUnclear
+                ? L("Mal lu. Glisse un peu plus lentement, sans appuyer.", "Not read clearly. Slide a little slower, without pressing.")
+                : L("Fais glisser le doigt lentement sur le lecteur, de la première phalange vers le bout.",
+                    "Slide your finger slowly over the reader, from the first joint to the tip.")
         case .reading:
             if model.enrollWasUnclear { return L("Mal lu. Repose le doigt bien à plat.", "Not read clearly. Place your finger flat.") }
             return FingerZone.asked(step: model.enrollStep, total: model.enrollTotal).hint

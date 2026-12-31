@@ -100,7 +100,25 @@ final class FingerprintPolicy {
 
     func recordFailure() { state.recordFailure() }
     func recordMatch() { state.recordMatch() }
-    func recordPassword() { state.recordPassword(at: Date()) }
+    func recordPassword() {
+        // Probably the owner, with a finger that changed: dry skin, a cut…
+        if state.failures >= 3 { suggestImproving() }
+        state.recordPassword(at: Date())
+    }
+
+    private func suggestImproving() {
+        guard FingerReader.shared.listensContinuously else { return }
+        EventLog.write("fingers refused, then the password was right")
+        let isNew = !Preferences.shared.suggestsImproving
+        Preferences.shared.suggestsImproving = true
+        // Once, until it is dealt with in the window.
+        if isNew {
+            Notifications.show(
+                "fingers", L("Ton doigt passe mal ?", "Trouble with your finger?"),
+                L("La peau change avec le froid ou une coupure. Ouvre Empreinte pour améliorer ton doigt en dix touchers.",
+                  "Skin changes with cold weather or a cut. Open Empreinte to improve your finger with ten touches."))
+        }
+    }
 
     nonisolated static func bootTime() -> Date {
         var mib: [Int32] = [CTL_KERN, KERN_BOOTTIME]

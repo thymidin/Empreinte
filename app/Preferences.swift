@@ -30,6 +30,8 @@ final class Preferences {
     var fingerActions: [String: FingerAction] {
         didSet { defaults.set(try? JSONEncoder().encode(fingerActions), forKey: "fingerActions") }
     }
+    /// Fingers were refused several times, then the password was right.
+    var suggestsImproving: Bool { didSet { defaults.set(suggestsImproving, forKey: "suggestsImproving") } }
     var updateMode: UpdateMode { didSet { defaults.set(updateMode.rawValue, forKey: "updateMode") } }
 
     private init() {
@@ -38,6 +40,7 @@ final class Preferences {
         answersPrompts = value("answersPrompts")
         showsIndicator = value("showsIndicator")
         playsSound = UserDefaults.standard.bool(forKey: "playsSound")
+        suggestsImproving = UserDefaults.standard.bool(forKey: "suggestsImproving")
         fingerActions = UserDefaults.standard.data(forKey: "fingerActions")
             .flatMap { try? JSONDecoder().decode([String: FingerAction].self, from: $0) } ?? [:]
         // Up to 0.4.0 updates were automatic unless changed: that stays so where the app was already used. Written down at

@@ -12,3 +12,7 @@ void     glance_fp_enumerate (FpContext *ctx);
 
 /* TRUE if the device only delivers images and is matched by its own driver. */
 gboolean glance_fp_is_host_matched (FpDevice *dev);
+
+/* Betterlife only. An enrollment asks for as many touches as the device's object data
+ * "empreinte-stages" says; this adds them to `known`. */
+gboolean glance_fp_add_touches (FpPrint *known, FpPrint *touches);

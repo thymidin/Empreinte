@@ -933,7 +933,11 @@ static void on_enroll_progress(FpDevice *dev, gint completed, FpPrint *print, gp
     }
 }
 
-static int cmd_enroll(const char *username, const char *store_path, const char *label,
+/* Touches added to a finger that is not recognised well any more. */
+#define IMPROVE_STAGES 10
+
+/* With `improve_id`, adds a few touches to that finger instead of a new finger. */
+static int cmd_enroll(const char *username, const char *store_path, const char *label, const char *improve_id,
                       const char *finger_slug, const char *driver_filter,
                       const char *device_id_filter, int timeout_sec, int json_mode) {
     if (!valid_username(username)) {
@@ -963,7 +967,23 @@ static int cmd_enroll(const char *username, const char *store_path, const char *
         emit_error(json_mode, err_msg);
         return 2;
     }
-    if (store->count >= MAX_PROFILES) {
+    StoredProfile *improved = NULL;
+    for (int i = 0; improve_id && i < store->count; i++) {
+        if (strcmp(store->items[i].id, improve_id) == 0 && strcmp(store->items[i].username, username) == 0 &&
+            strcmp(store->items[i].driver, "betterlife347d") == 0) improved = &store->items[i];
+    }
+    if (improve_id && !improved) {
+        free(store);
+        release_fp_lock(lock_fd);
+        emit_error(json_mode, "This finger cannot be improved.");
+        return 2;
+    }
+    if (improved) {
+        driver_filter = improved->driver;
+        fslug = improved->finger;
+        snprintf(clean_name, sizeof(clean_name), "%s", improved->name);
+    }
+    if (!improved && store->count >= MAX_PROFILES) {
         free(store);
         release_fp_lock(lock_fd);
         emit_error(json_mode, "Maximum enrolled fingerprint profiles reached.");
@@ -1011,7 +1031,8 @@ static int cmd_enroll(const char *username, const char *store_path, const char *
 
     EnrollCtx ectx;
     ectx.json_mode = json_mode;
-    ectx.total_stages = fp_device_get_nr_enroll_stages(dev);
+    ectx.total_stages = improved ? IMPROVE_STAGES : fp_device_get_nr_enroll_stages(dev);
+    if (improved) g_object_set_data(G_OBJECT(dev), "empreinte-stages", GUINT_TO_POINTER(IMPROVE_STAGES));
 
     if (json_mode) {
         printf("{\"event\":\"enroll_start\",\"driver\":");
@@ -1041,6 +1062,26 @@ static int cmd_enroll(const char *username, const char *store_path, const char *
         release_fp_lock(lock_fd);
         emit_error(json_mode, msg);
         return 1;
+    }
+
+    if (improved) {
+        unsigned char *old = (unsigned char *)malloc(MAX_BLOB_BYTES);
+        size_t old_len = 0;
+        FpPrint *known = old && b64_decode(improved->print_b64, old, MAX_BLOB_BYTES, &old_len) == 0
+            ? fp_print_deserialize(old, old_len, NULL) : NULL;
+        free(old);
+        if (!known || !glance_fp_add_touches(known, enrolled)) {
+            if (known) g_object_unref(known);
+            g_object_unref(enrolled);
+            g_object_unref(cancel);
+            g_object_unref(ctx);
+            free(store);
+            release_fp_lock(lock_fd);
+            emit_error(json_mode, "This finger cannot be improved.");
+            return 2;
+        }
+        g_object_unref(enrolled);
+        enrolled = known;
     }
 
     guchar *blob = NULL;
@@ -1093,7 +1134,9 @@ static int cmd_enroll(const char *username, const char *store_path, const char *
         return 2;
     }
 
-    store->items[store->count++] = *np;
+    /* The improved finger keeps its place under a new id: this is how the app sees that sudo's copy is older. */
+    if (improved) *improved = *np;
+    else store->items[store->count++] = *np;
     if (save_store(store_path, store, err_msg, sizeof(err_msg)) != 0) {
         free(np);
         free(store);
@@ -1606,6 +1649,7 @@ static void usage(void) {
             "  fp_tool check [--json]\n"
             "  fp_tool list --user <u > [--store <path>] [--root-only] [--json]\n"
             "  fp_tool enroll --user <u > [--store <path>] --name <label> [--finger <slug>] [--driver <d>] [--device-id <id>] [--timeout <sec>] [--json]\n"
+            "          [--id <id>: add a few touches to this finger]\n"
             "  fp_tool set-enabled --user <u > [--store <path>] --id <id> --enabled <true|false> [--json]\n"
             "  fp_tool rename --user <u > [--store <path>] --id <id> --name <label> [--json]\n"
             "  fp_tool delete --user <u > [--store <path>] --id <id> [--json]\n"
@@ -1672,7 +1716,7 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "list") == 0) {
         return cmd_list(username, store_path, root_only, json_mode);
     } else if (strcmp(cmd, "enroll") == 0) {
-        return cmd_enroll(username, store_path, label, finger, driver, device_id,
+        return cmd_enroll(username, store_path, label, id, finger, driver, device_id,
                           timeout_sec > 0 ? timeout_sec : 60, json_mode);
     } else if (strcmp(cmd, "set-enabled") == 0) {
         if (!has_enabled) { emit_error(json_mode, "Missing --enabled."); return 2; }

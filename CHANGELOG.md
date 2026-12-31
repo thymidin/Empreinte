@@ -2,6 +2,22 @@
 
 All notable changes to Empreinte. Each release's notes on GitHub are taken from this file.
 
+## [0.6.1] - 2026-12-30
+
+### Added
+- A finger that is not recognized well any more, because of dry skin or a cut, can be improved with ten touches: "Improve this finger…" in the menu next to it. What the app already knew is kept. For the Betterlife reader only.
+- Empreinte suggests it after several refused touches followed by the right password.
+
+### Fixed
+- Readers built into the computer, without a USB hub in between, were not found: the reader library stopped on them. This concerned all of libfprint's own drivers ([#1](https://github.com/thymidin/Empreinte/issues/1)).
+- For readers that the finger has to slide over, such as many Elan ones, adding a finger now says so.
+- The log and the diagnostic tell when the reader tool crashes.
+
+### Changed
+- Betterlife reader: every touch, also while adding a finger, is now read once the finger has settled (60 ms). In the trial that 0.6.0 started, those images had about 200 details instead of 140.
+- It also remembers more of the touches that it learns as you use it: 18 instead of 12.
+- The log tells which finger a touch was closest to.
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

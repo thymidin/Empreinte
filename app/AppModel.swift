@@ -49,8 +49,11 @@ final class AppModel {
     private(set) var isEnrolling = false
     var fingerName = AppModel.fingerNames[0]
     private(set) var enrollment: Enrollment = .choosing
+    /// The finger that gets a few more touches, nil for a new finger.
+    private(set) var improving: Finger?
     private(set) var enrollStep = 0
     private(set) var enrollTotal = 20
+    private(set) var enrollSlides = false
     private(set) var enrollWasUnclear = false
 
     // Who is asking
@@ -285,8 +288,22 @@ final class AppModel {
     private func showEnrollment() {
         let used = Set(fingers.map(\.name))
         fingerName = Self.fingerNames.first { !used.contains($0) } ?? Self.fingerNames[0]
+        improving = nil
         enrollment = .choosing
         isEnrolling = true
+    }
+
+    /// Only our own matching can add touches to a finger.
+    var canImprove: Bool { FingerReader.shared.listensContinuously }
+
+    func beginImproving(_ finger: Finger) {
+        authorized { [weak self] in
+            guard let self else { return }
+            self.improving = finger
+            self.fingerName = finger.name
+            self.enrollment = .choosing
+            self.isEnrolling = true
+        }
     }
 
     func startReading() {
@@ -296,9 +313,21 @@ final class AppModel {
         testMessage = nil
         lockScreen.setPaused(true)
         let name = fingerName
+        let improving = improving
+        let place = improving.flatMap { finger in fingers.firstIndex { $0.id == finger.id } }
         Task {
-            let problem = await FingerReader.shared.enroll(name: name) { [weak self] event in
+            let problem = await FingerReader.shared.enroll(name: name, improving: improving) { [weak self] event in
                 Task { @MainActor [weak self] in self?.enrolled(event) }
+            }
+            if problem == nil {
+                Preferences.shared.suggestsImproving = false
+                fingers = FingerReader.shared.fingers()
+                // Same place, new id: what the finger does follows.
+                if let improving, let place, fingers.indices.contains(place), fingers[place].id != improving.id {
+                    let action = Preferences.shared.fingerActions[improving.id]
+                    setAction(nil, for: improving)
+                    setAction(action, for: fingers[place])
+                }
             }
             lockScreen.setPaused(false)
             // Closed in the meantime.
@@ -312,6 +341,10 @@ final class AppModel {
     private func enrolled(_ event: EnrollEvent) {
         guard enrollment == .reading else { return }
         switch event {
+        case .started(let touches, let slides):
+            enrollStep = 0
+            if touches > 0 { enrollTotal = touches }
+            enrollSlides = slides
         case .step(let step, let total):
             enrollStep = step
             if total > 0 { enrollTotal = total }

@@ -107,11 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let screen = UserDefaults.standard.string(forKey: "testScreen"), let model else { return }
         showWindow()
         if screen == "advanced" { model.showsAdvanced = true }
-        guard screen == "enroll" || screen == "authorize" else { return }
+        guard screen == "enroll" || screen == "authorize" || screen == "improve" else { return }
         Task {
-            model.beginEnrollment()
+            if screen == "improve", let finger = model.fingers.first { model.beginImproving(finger) } else { model.beginEnrollment() }
             for _ in 0..<40 where !model.isEnrolling { try? await Task.sleep(for: .milliseconds(200)) }
-            if model.isEnrolling { model.startReading() }
+            if model.isEnrolling, screen != "improve" { model.startReading() }
         }
     }
 

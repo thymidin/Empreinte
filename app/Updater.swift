@@ -10,7 +10,6 @@ import AppKit
 import CryptoKit
 import Foundation
 import Observation
-import UserNotifications
 
 /// What to do about a new version.
 nonisolated enum UpdateMode: String, CaseIterable, Identifiable, Sendable {
@@ -122,7 +121,7 @@ final class Updater {
             let defaults = UserDefaults.standard
             guard defaults.string(forKey: Self.announcedVersionKey) != version else { return }
             defaults.set(version, forKey: Self.announcedVersionKey)
-            notify(L("Empreinte \(version) est disponible", "Empreinte \(version) is available"),
+            Notifications.show("update", L("Empreinte \(version) est disponible", "Empreinte \(version) is available"),
                    L("Ouvre ses réglages pour l'installer.", "Open its settings to install it."))
         case .manual:
             break
@@ -135,20 +134,8 @@ final class Updater {
         defaults.set(EmpreinteApp.version, forKey: Self.lastVersionKey)
         guard let previous, Release.isNewer(EmpreinteApp.version, than: previous) else { return }
         EventLog.write("updated from \(previous)")
-        notify(L("Empreinte est à jour", "Empreinte was updated"),
+        Notifications.show("update", L("Empreinte est à jour", "Empreinte was updated"),
                L("Version \(EmpreinteApp.version).", "Version \(EmpreinteApp.version)."))
-    }
-
-    /// macOS asks for the permission the first time there is something to say.
-    private func notify(_ title: String, _ body: String) {
-        Task {
-            let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            try? await center.add(UNNotificationRequest(identifier: "update", content: content, trigger: nil))
-        }
     }
 
     // MARK: - Looking for a version

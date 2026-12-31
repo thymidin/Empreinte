@@ -30,6 +30,7 @@ struct MainView: View {
             if !model.hasAccessibility { accessibility }
             if !model.hasPassword || !model.isVaultReady || model.isChangingPassword { password }
             if case .available(let version) = updater.state { newVersion(version) }
+            if preferences.suggestsImproving, model.canImprove { improve }
             fingers
             uses
             advanced
@@ -171,6 +172,31 @@ struct MainView: View {
 
     // MARK: - Fingers
 
+    private var improve: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(L("Ton doigt passe mal ?", "Trouble with your finger?"))
+                Text(L("Il a été refusé plusieurs fois, puis ton mot de passe était bon. La peau change avec le froid ou une coupure : dix touchers suffisent pour que l'app s'y fasse.",
+                       "It was refused several times, then your password was right. Skin changes with cold weather or a cut: ten touches are enough for the app to get used to it."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    if model.fingers.count == 1 {
+                        Button(L("Améliorer…", "Improve…")) { model.beginImproving(model.fingers[0]) }
+                    } else {
+                        Menu(L("Améliorer…", "Improve…")) {
+                            ForEach(model.fingers) { finger in Button(finger.name) { model.beginImproving(finger) } }
+                        }
+                        .fixedSize()
+                    }
+                    Button(L("Ignorer", "Dismiss")) { preferences.suggestsImproving = false }
+                }
+                .disabled(model.isTesting)
+            }
+        }
+    }
+
     private var fingers: some View {
         Section(L("Doigts", "Fingers")) {
             ForEach(model.fingers) { finger in
@@ -205,6 +231,9 @@ struct MainView: View {
 
     private func fingerMenu(_ finger: Finger) -> some View {
         Menu {
+            if model.canImprove {
+                Button(L("Améliorer ce doigt…", "Improve this finger…")) { model.beginImproving(finger) }
+            }
             if model.canUseActions {
                 Section(L("Quand le Mac est déverrouillé, ce doigt…", "While the Mac is unlocked, this finger…")) {
                     actionButton(L("Ne fait rien", "Does nothing"), nil, finger)

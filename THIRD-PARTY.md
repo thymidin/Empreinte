@@ -7,7 +7,7 @@
 - SIGFM matcher by Matthieu Charette, Natasha England-Elbro and Timur Mangliev (LGPL-2.1-or-later)
 - SIFT, ported from OpenCV in `sift_lite.c` (Apache-2.0)
 
-`libfprint-2.2.dylib` is the prebuilt copy from Hackintosh-Windows-Hello-Support, changed on 2026-12-27 by `reader/protect_library.py` so that it cannot erase all the fingers stored in a reader. It is only loaded by `fp_tool`. Anyone may replace or relink it. The source of the drivers and `reader/build.sh` are in this repository.
+`libfprint-2.2.dylib` is the prebuilt copy from Hackintosh-Windows-Hello-Support, changed by `reader/protect_library.py` on 2026-12-27, so that it cannot erase all the fingers stored in a reader, and on 2026-12-30, so that it no longer aborts on a reader without a USB hub. It is only loaded by `fp_tool`. Anyone may replace or relink it. The source of the drivers and `reader/build.sh` are in this repository.
 
 Embedded upstream components inside `libfprint-2.2.dylib`:
 - libfprint (https://gitlab.freedesktop.org/libfprint/libfprint) — GNU Lesser General Public License v2.1 or later (LGPL-2.1+)

@@ -79,7 +79,7 @@ sudo install -o root -g wheel -m 755 "$WORK/fp_tool" "$TOOLS/"
 sudo mv /etc/pam.d/sudo_local "$WORK/" # or the app would put the real tool back
 echo "auth sufficient $TOOLS/pam_empreinte.so 10" | sudo tee /etc/pam.d/empreinte-test >/dev/null
 echo "account required pam_permit.so" | sudo tee -a /etc/pam.d/empreinte-test >/dev/null
-xcrun clang tests/pam_driver.c -lpam -o "$WORK/pam_driver"
+xcrun clang -arch x86_64 tests/pam_driver.c -lpam -o "$WORK/pam_driver"
 
 xcrun swiftc tests/window_id.swift -o "$WORK/window_id"
 for LANGUAGE in en fr; do
@@ -109,7 +109,7 @@ scan) echo '{"recommended":{"product":"Blestech Betterlife Fingerprint (347d:030
 check) echo '{"event":"ready"}' ;;
 verify)
     echo '{"event":"listening"}'; sleep "$(cat /tmp/empreinte-delay)"
-    echo '{"event":"touch","points":180,"places":21,"turn":4,"wait":60}'
+    echo '{"event":"touch","points":180,"places":21,"turn":4,"finger":1,"sample":3}'
     echo '{"event":"match","id":"aaaa-1111","name":"Right index","driver":"betterlife347d"}' ;;
 enroll)
     echo '{"event":"enroll_start","total":20}'
@@ -130,6 +130,10 @@ screen ready 6 -testScreen main
 screen advanced 6 -testScreen advanced
 screen enroll 11 -testScreen enroll
 screen enroll-late 17 -testScreen enroll
+screen improve 8 -testScreen improve
+defaults write "$ID" suggestsImproving -bool true
+screen suggest 6 -testScreen main
+defaults delete "$ID" suggestsImproving
 echo 30 > /tmp/empreinte-delay
 screen authorize 6 -testScreen authorize
 defaults write "$ID" AppleLanguages "(fr)"
