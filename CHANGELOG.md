@@ -2,6 +2,16 @@
 
 All notable changes to Empreinte. Each release's notes on GitHub are taken from this file.
 
+## [0.6.2] - 2027-01-01
+
+### Fixed
+- Elan touch readers `04f3:0c4d`, `0c4f`, `0c63` and `0c6e` could fail with "Calibration failed!" and never recognized a finger. They now use the `elanpress` driver by Filip Spanne, made for them ([#1](https://github.com/thymidin/Empreinte/issues/1)). **With one of these readers, add your finger again**: the one added before cannot be used, and can be deleted.
+- For these readers, 0.6.1 asked to slide the finger. They need it to rest on the reader instead, and the app now says so.
+
+### Changed
+- On the lock screen, these readers listen for as long as needed, like the Betterlife one.
+- What is kept of a finger on these readers is feature points, never pictures.
+
 ## [0.6.1] - 2026-12-30
 
 ### Added

@@ -4,6 +4,7 @@
 - [SkyLightWindow](https://github.com/Lakr233/SkyLightWindow) by Lakr233 (MIT): windows above the lock screen
 - [Light-log/betterlife-347d-0304-fingerprint-linux](https://github.com/Light-log/betterlife-347d-0304-fingerprint-linux) (huellero): `347d:0304` protocol, SM2/SM3/SM4 channel (LGPL-2.1-or-later)
 - [arqueon/betterlife-347d-libfprint](https://github.com/arqueon/betterlife-347d-libfprint) by Rubén García Sánchez: `347d:0302` driver (LGPL-2.1-or-later)
+- [elanpress](https://github.com/filip-rs/libfprint) by Filip Spanne: driver and matcher for Elan touch readers, changed to store features instead of pictures (LGPL-2.1-or-later)
 - SIGFM matcher by Matthieu Charette, Natasha England-Elbro and Timur Mangliev (LGPL-2.1-or-later)
 - SIFT, ported from OpenCV in `sift_lite.c` (Apache-2.0)
 

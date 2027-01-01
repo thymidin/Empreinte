@@ -14,6 +14,7 @@
 
 GType fpi_device_betterlife347d_get_type (void);
 GType fpi_device_betterlife347d_moc_get_type (void);
+GType fpi_device_elanpress_get_type (void);
 
 /* The dylib embeds libfprint 1.94.100; the drivers rely on its class layout. */
 G_STATIC_ASSERT (sizeof (FpDeviceClass) == 0x130);
@@ -51,6 +52,35 @@ already_supported (GPtrArray *devs, GUsbDevice *usb)
         return TRUE;
     }
   return FALSE;
+}
+
+static gboolean
+is_in_table (const FpIdEntry *id, GUsbDevice *usb)
+{
+  for (; id->vid; id++)
+    if (id->vid == g_usb_device_get_vid (usb) && id->pid == g_usb_device_get_pid (usb))
+      return TRUE;
+  return FALSE;
+}
+
+/* libfprint gives every Elan reader to its "elan" driver, made for a finger that slides over the reader. The touch ones
+ * enroll with it, with luck, and are then never matched: elanpress takes them over. */
+static void
+drop_elan_touch_readers (GPtrArray *devs)
+{
+  g_autoptr(GTypeClass) klass = g_type_class_ref (fpi_device_elanpress_get_type ());
+
+  for (guint i = devs->len; i-- > 0;)
+    {
+      FpDevice *dev = g_ptr_array_index (devs, i);
+      g_autoptr(GUsbDevice) usb = NULL;
+
+      if (g_strcmp0 (fp_device_get_driver (dev), "elan") != 0)
+        continue;
+      g_object_get (dev, "fpi-usb-device", &usb, NULL);
+      if (usb && is_in_table (FP_DEVICE_CLASS (klass)->id_table, usb))
+        g_ptr_array_remove_index (devs, i);
+    }
 }
 
 static FpDevice *
@@ -98,6 +128,7 @@ glance_fp_enumerate (FpContext *ctx)
   const GType types[] = {
     fpi_device_betterlife347d_get_type (),
     fpi_device_betterlife347d_moc_get_type (),
+    fpi_device_elanpress_get_type (),
   };
   g_autoptr(GPtrArray) usb_devs = NULL;
   GPtrArray *devs;
@@ -108,6 +139,8 @@ glance_fp_enumerate (FpContext *ctx)
   usb = devs ? g_usb_context_new (NULL) : NULL;
   if (!usb)
     return;
+
+  drop_elan_touch_readers (devs);
 
   /* USB devices need their context: tie its lifetime to the FpContext. */
   g_object_set_data_full (G_OBJECT (ctx), "glance-usb-context", usb, g_object_unref);
@@ -121,5 +154,6 @@ glance_fp_enumerate (FpContext *ctx)
 gboolean
 glance_fp_is_host_matched (FpDevice *dev)
 {
-  return g_type_is_a (G_OBJECT_TYPE (dev), fpi_device_betterlife347d_get_type ());
+  return g_type_is_a (G_OBJECT_TYPE (dev), fpi_device_betterlife347d_get_type ()) ||
+         g_type_is_a (G_OBJECT_TYPE (dev), fpi_device_elanpress_get_type ());
 }

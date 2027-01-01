@@ -107,7 +107,7 @@ final class FingerprintPolicy {
     }
 
     private func suggestImproving() {
-        guard FingerReader.shared.listensContinuously else { return }
+        guard FingerReader.shared.isBetterlife else { return }
         EventLog.write("fingers refused, then the password was right")
         let isNew = !Preferences.shared.suggestsImproving
         Preferences.shared.suggestsImproving = true

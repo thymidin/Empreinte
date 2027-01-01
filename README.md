@@ -33,6 +33,7 @@ Needs macOS 15 or later on an Intel or AMD PC.
 |---|---|
 | Blestech (Beseltech) / Betterlife `347d:0304` | Tested |
 | Blestech / Betterlife `347d:0302` | Driver included, not tested |
+| Elan touch readers `04f3:0c4d`, `0c4f`, `0c63`, `0c6e` | Driver included, being tested ([#1](https://github.com/thymidin/Empreinte/issues/1)) |
 | USB readers supported by [libfprint](https://fprint.freedesktop.org/supported-devices.html) (Goodix, Synaptics, Elan, Egis, FocalTech, FPC, Realtek, Validity, AuthenTec, DigitalPersona…) | Drivers for about thirty families included, not tested |
 
 If yours works, or does not, please [open an issue](../../issues/new/choose) with the text that **Copy** gives you at the bottom of the window.

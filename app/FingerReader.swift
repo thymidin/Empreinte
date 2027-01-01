@@ -33,12 +33,13 @@ private nonisolated struct FingerStore: Decodable {
     let profiles: [Finger]
 }
 
-private nonisolated struct ScannedReader: Decodable {
+nonisolated struct ConnectedReader: Decodable, Sendable {
     let product: String?
+    let driver: String?
 }
 
 private nonisolated struct ReaderScan: Decodable {
-    let recommended: ScannedReader?
+    let recommended: ConnectedReader?
 }
 
 private nonisolated struct ToolResult: Sendable {
@@ -52,9 +53,10 @@ private nonisolated struct ToolResult: Sendable {
 nonisolated final class FingerReader: @unchecked Sendable {
     static let shared = FingerReader()
 
-    /// Readers driven by this project signal each new touch by themselves and can listen for as long as needed. libfprint's
-    /// other readers get one short session per finger, because constant polling can make them hang.
-    private static let selfDetectingDriver = "betterlife347d"
+    private static let betterlife = "betterlife347d"
+    /// These tell each new touch from the last one and can listen for as long as needed. libfprint's own readers get one
+    /// short session per finger, because constant polling can make them hang.
+    private static let selfDetectingDrivers: Set = [betterlife, "elanpress"]
 
     private let lock = NSLock()
     private var activeProcess: Process?
@@ -120,19 +122,26 @@ nonisolated final class FingerReader: @unchecked Sendable {
     }
 
     var listensContinuously: Bool {
+        let drivers = Set(fingers().map(\.driver))
+        // Fingers of "elan" are left over when elanpress has taken their reader over.
+        return !drivers.isEmpty && drivers.subtracting(["elan"]).isSubset(of: Self.selfDetectingDrivers) && drivers != ["elan"]
+    }
+
+    /// It stays silent until a finger comes, so the app can listen all day long; it also learns fingers.
+    var isBetterlife: Bool {
         let fingers = fingers()
-        return !fingers.isEmpty && fingers.allSatisfy { $0.driver == Self.selfDetectingDriver }
+        return !fingers.isEmpty && fingers.allSatisfy { $0.driver == Self.betterlife }
     }
 
     func delete(_ finger: Finger) {
         _ = runToEnd(["delete", "--user", NSUserName(), "--store", Self.storeURL.path, "--id", finger.id, "--json"])
     }
 
-    /// Name of the connected reader, nil if there is none.
-    func connectedReader() -> String? {
+    /// nil if there is none.
+    func connectedReader() -> ConnectedReader? {
         guard let output = runToEnd(["scan", "--json"]),
               let scan = try? JSONDecoder().decode(ReaderScan.self, from: output) else { return nil }
-        return scan.recommended?.product
+        return scan.recommended
     }
 
     /// What the reader tool finds, for a bug report.
@@ -299,7 +308,8 @@ nonisolated final class FingerReader: @unchecked Sendable {
                         case "touch":
                             let (points, places, turn) = (event["points"] ?? 0, event["places"] ?? 0, event["turn"] ?? 0)
                             EventLog.write("touch: \(points) points, \(places) in place, turned by \(turn)°, "
-                                + "closest: finger \(event["finger"] ?? 0), touch \(event["sample"] ?? 0)")
+                                + "closest: finger \(event["finger"] ?? 0), touch \(event["sample"] ?? 0)"
+                                + (event["contrast"].map { ", contrast \($0)" } ?? ""))
                         case "error": end.error = event["message"] as? String
                         default: break
                         }

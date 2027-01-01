@@ -904,10 +904,18 @@ static const char *retry_slug(GError *err) {
     }
 }
 
+/* What the driver says about the last touch, for the log of the app. */
+static void print_touch(FpDevice *dev) {
+    const char *touch = g_object_get_data(G_OBJECT(dev), "empreinte-touch");
+    if (!touch) return;
+    printf("{\"event\":\"touch\",%s}\n", touch);
+    fflush(stdout);
+}
+
 static void on_enroll_progress(FpDevice *dev, gint completed, FpPrint *print, gpointer user_data, GError *err) {
-    (void)dev;
     (void)print;
     EnrollCtx *ec = (EnrollCtx *)user_data;
+    if (ec->json_mode) print_touch(dev);
     int total = ec->total_stages > 0 ? ec->total_stages : 8;
     int pct = (completed * 100) / total;
     if (pct > 100) pct = 100;
@@ -1333,11 +1341,7 @@ typedef struct {
 static void on_match_cb(FpDevice *dev, FpPrint *match, FpPrint *scanned, gpointer user_data, GError *err) {
     (void)scanned;
     MatchCtx *mc = (MatchCtx *)user_data;
-    const char *touch = g_object_get_data(G_OBJECT(dev), "empreinte-touch");
-    if (touch && mc->json_mode) {
-        printf("{\"event\":\"touch\",%s}\n", touch);
-        fflush(stdout);
-    }
+    if (mc->json_mode) print_touch(dev);
     if (err && mc->json_mode) {
         printf("{\"event\":\"retry\",\"code\":");
         print_json_escaped(retry_slug(err));

@@ -105,7 +105,8 @@ echo "== Screens"
 cat > "$APP/Contents/Resources/reader/fp_tool" <<'T'
 #!/bin/bash
 case "$1" in
-scan) echo '{"recommended":{"product":"Blestech Betterlife Fingerprint (347d:0304)"}}' ;;
+scan) if [ -e /tmp/empreinte-elan ]; then echo '{"recommended":{"product":"ElanTech press-type fingerprint sensor","driver":"elanpress"}}'
+    else echo '{"recommended":{"product":"Blestech Betterlife Fingerprint (347d:0304)","driver":"betterlife347d"}}'; fi ;;
 check) echo '{"event":"ready"}' ;;
 verify)
     echo '{"event":"listening"}'; sleep "$(cat /tmp/empreinte-delay)"
@@ -134,6 +135,9 @@ screen improve 8 -testScreen improve
 defaults write "$ID" suggestsImproving -bool true
 screen suggest 6 -testScreen main
 defaults delete "$ID" suggestsImproving
+cp "$FINGERS/$USER.json" "$WORK/"; sed -i '' 's/betterlife347d/elan/' "$FINGERS/$USER.json"; touch /tmp/empreinte-elan
+screen renew 6 -testScreen main
+cp "$WORK/$USER.json" "$FINGERS/"; rm /tmp/empreinte-elan
 echo 30 > /tmp/empreinte-delay
 screen authorize 6 -testScreen authorize
 defaults write "$ID" AppleLanguages "(fr)"

@@ -74,7 +74,7 @@ final class FingerActions {
             // The finger that unlocks the Mac must not start its action right after.
             if LockMonitor.isScreenActuallyLocked() { quietUntil = max(quietUntil, Date().addingTimeInterval(2.5)) }
             // libfprint's other readers can hang when they are listened to all day long.
-            guard canListen, FingerReader.shared.listensContinuously, !FingerReader.shared.isStuck else {
+            guard canListen, FingerReader.shared.isBetterlife, !FingerReader.shared.isStuck else {
                 try? await Task.sleep(for: .milliseconds(700))
                 continue
             }

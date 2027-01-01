@@ -1,17 +1,19 @@
-# Blestech / Betterlife `347d` drivers
+# Drivers that libfprint does not have
 
-Drivers for fingerprint readers that upstream `libfprint` does not support. They are compiled into `fp_tool` and use the driver API exported by the bundled `libfprint-2.2.dylib`, which stays an unmodified upstream build.
+Drivers for fingerprint readers that upstream `libfprint` does not support, or not well enough. They are compiled into `fp_tool` and use the driver API exported by the bundled `libfprint-2.2.dylib`, changed only by `../protect_library.py`.
 
 | USB ID | Mode | Driver | Status on macOS |
 |---|---|---|---|
 | `347d:0304` | Match-on-Host, 96×112 image | `betterlife347d_moh.c` | Works on a Ninkear A15 Pro (firmware 7.0.14.0) |
 | `347d:0302` | Match-on-Chip | `betterlife347d_moc.c` (unmodified from arqueon) | Compiles and links; not tested |
+| `04f3:0c4d`, `0c4f`, `0c63`, `0c6e` | Match-on-Host, 150×52 image | `elanpress.c`, from [filip-rs/libfprint](https://github.com/filip-rs/libfprint) | Simulated only; reported to work on Linux |
 
 ## Files
 
 - `glance_fp_ext.c`: adds these drivers to the devices found by `FpContext`
 - `betterlife347d-proto.c`, `sm3.c`, `sm4.c`: framing and SM2/SM3/SM4 secure channel
 - `sigfm_lite.c`, `sift_lite.c`: SIGFM matcher and SIFT features in plain C, without OpenCV
+- `elanpress-match.c`, `elanpress-sift.c`: matcher of `elanpress.c`
 - `internal/`: private headers of libfprint 1.94.100. Refresh them whenever the dylib is updated
 - `compat/openssl/`: prototypes of the libcrypto functions exported by the dylib
 

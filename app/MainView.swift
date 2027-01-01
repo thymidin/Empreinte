@@ -60,6 +60,7 @@ struct MainView: View {
     }
 
     private var title: String {
+        if model.isSetUp, model.health == .needsAttention { return model.healthText }
         if model.isSetUp { return model.isPaused ? L("En pause", "Paused") : L("Tout est prêt", "Ready") }
         return L("Encore quelques réglages", "A few things to set up")
     }
@@ -206,6 +207,13 @@ struct MainView: View {
                         Text(finger.name)
                         if let action = preferences.fingerActions[finger.id] {
                             Text(action.label).font(.callout).foregroundStyle(.secondary)
+                        }
+                        if model.hasToBeAddedAgain(finger) {
+                            Text(L("Ton lecteur est mieux géré qu'avant : ajoute ce doigt à nouveau, puis supprime celui-ci.",
+                                   "Your reader is better supported now: add this finger again, then delete this one."))
+                                .font(.callout)
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     Spacer()

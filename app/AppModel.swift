@@ -24,7 +24,8 @@ final class AppModel {
     /// Shows the window when the owner has something to answer.
     @ObservationIgnored var onAttention: (() -> Void)?
     private(set) var fingers = FingerReader.shared.fingers()
-    private(set) var readerName: String?
+    private var reader: ConnectedReader?
+    var readerName: String? { reader?.product }
     private(set) var hasLookedForReader = false
     private(set) var isReaderStuck = false
     private(set) var isCheckingReader = false
@@ -120,14 +121,19 @@ final class AppModel {
         case ready, paused, needsAttention
     }
 
+    /// The reader changed driver in 0.6.2, and its new driver cannot read the fingers of the old one.
+    func hasToBeAddedAgain(_ finger: Finger) -> Bool { finger.driver == "elan" && reader?.driver == "elanpress" }
+    private var hasNoUsableFinger: Bool { !fingers.isEmpty && fingers.allSatisfy(hasToBeAddedAgain) }
+
     var health: Health {
-        if !isSetUp || isReaderStuck { return .needsAttention }
+        if !isSetUp || isReaderStuck || hasNoUsableFinger { return .needsAttention }
         return isPaused ? .paused : .ready
     }
 
     var healthText: String {
         if isReaderStuck { return L("Le lecteur ne répond plus", "The reader does not answer") }
         if !isSetUp { return L("Encore quelques réglages", "A few things to set up") }
+        if hasNoUsableFinger { return L("Ton doigt est à ajouter à nouveau", "Your finger has to be added again") }
         if isGlanceRunning { return L("En pause : Glance est ouvert", "Paused: Glance is running") }
         return blockMessage == nil ? L("Prêt", "Ready") : L("En pause : mot de passe demandé", "Paused: password needed")
     }
@@ -183,7 +189,7 @@ final class AppModel {
 
     func lookForReader() {
         Task {
-            readerName = await Task.detached { FingerReader.shared.connectedReader() }.value
+            reader = await Task.detached { FingerReader.shared.connectedReader() }.value
             hasLookedForReader = true
         }
     }
@@ -294,7 +300,7 @@ final class AppModel {
     }
 
     /// Only our own matching can add touches to a finger.
-    var canImprove: Bool { FingerReader.shared.listensContinuously }
+    var canImprove: Bool { FingerReader.shared.isBetterlife }
 
     func beginImproving(_ finger: Finger) {
         authorized { [weak self] in
@@ -375,7 +381,7 @@ final class AppModel {
     }
 
     /// libfprint's other readers can't be listened to all day long.
-    var canUseActions: Bool { FingerReader.shared.listensContinuously }
+    var canUseActions: Bool { FingerReader.shared.isBetterlife }
 
     func setAction(_ action: FingerAction?, for finger: Finger) {
         guard Preferences.shared.fingerActions[finger.id] != action else { return }
