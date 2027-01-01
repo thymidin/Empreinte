@@ -33,7 +33,8 @@ Needs macOS 15 or later on an Intel or AMD PC.
 |---|---|
 | Blestech (Beseltech) / Betterlife `347d:0304` | Tested |
 | Blestech / Betterlife `347d:0302` | Driver included, not tested |
-| Elan touch readers `04f3:0c4d`, `0c4f`, `0c63`, `0c6e` | Driver included, being tested ([#1](https://github.com/thymidin/Empreinte/issues/1)) |
+| Elan touch reader `04f3:0c4d` | Tested by [@wh41ev3r](https://github.com/wh41ev3r) ([#1](https://github.com/thymidin/Empreinte/issues/1)) |
+| Elan touch readers `04f3:0c4f`, `0c63`, `0c6e` | Same driver, not tested |
 | USB readers supported by [libfprint](https://fprint.freedesktop.org/supported-devices.html) (Goodix, Synaptics, Elan, Egis, FocalTech, FPC, Realtek, Validity, AuthenTec, DigitalPersona…) | Drivers for about thirty families included, not tested |
 
 If yours works, or does not, please [open an issue](../../issues/new/choose) with the text that **Copy** gives you at the bottom of the window.
@@ -99,5 +100,7 @@ sudo rm -r /usr/local/libexec/empreinte "/Library/Application Support/Empreinte"
 ## Credits
 
 Empreinte reuses parts of [Hackintosh-Windows-Hello-Support](https://github.com/SukrutMannari/Hackintosh-Windows-Hello-Support) by Sukrut Mannari and [Glance](https://github.com/jonnyoo/glance) by Jonathan Zhou. See [LICENSE](LICENSE) and [THIRD-PARTY.md](THIRD-PARTY.md). Developed with the help of Claude.
+
+Thanks to [@wh41ev3r](https://github.com/wh41ev3r) for reporting that Elan readers did not work, and for testing each fix.
 
 Touch ID is a trademark of Apple Inc. This project is not affiliated with Apple.

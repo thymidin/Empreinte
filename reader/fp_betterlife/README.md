@@ -6,7 +6,7 @@ Drivers for fingerprint readers that upstream `libfprint` does not support, or n
 |---|---|---|---|
 | `347d:0304` | Match-on-Host, 96×112 image | `betterlife347d_moh.c` | Works on a Ninkear A15 Pro (firmware 7.0.14.0) |
 | `347d:0302` | Match-on-Chip | `betterlife347d_moc.c` (unmodified from arqueon) | Compiles and links; not tested |
-| `04f3:0c4d`, `0c4f`, `0c63`, `0c6e` | Match-on-Host, 150×52 image | `elanpress.c`, from [filip-rs/libfprint](https://github.com/filip-rs/libfprint) | Simulated only; reported to work on Linux |
+| `04f3:0c4d`, `0c4f`, `0c63`, `0c6e` | Match-on-Host, 150×52 image | `elanpress.c`, from [filip-rs/libfprint](https://github.com/filip-rs/libfprint) | `0c4d` works (reported in [#1](https://github.com/thymidin/Empreinte/issues/1)); the others are not tested |
 
 ## Files
 
